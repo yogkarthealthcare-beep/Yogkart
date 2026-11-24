@@ -1,7 +1,116 @@
+const path = require('path');
+const fs = require('fs');
+const { execFile } = require('child_process');
 const { query } = require('../config/database');
 const { success, notFound, error, paginated } = require('../utils/response');
 const { ensureDatabaseSchema } = require('../services/schema.service');
 const { BESTSELLER_JOIN, BADGE_SELECT_EXPRESSION } = require('../services/badge.service');
+const { buildFileUrl, ensureDualStorageCopy } = require('./upload.controller');
+
+let sharp;
+try {
+  sharp = require('sharp');
+} catch (sharpLoadErr) {
+  console.warn('⚠️ Sharp module not loaded:', sharpLoadErr.message);
+}
+
+/**
+ * Compresses an image to WebP format and removes original to save disk space
+ */
+const compressReviewImageToWebp = async (file) => {
+  try {
+    if (!sharp) return file;
+    const originalPath = file.path;
+    const dir = path.dirname(originalPath);
+    const parsed = path.parse(file.filename);
+    const webpFilename = `${parsed.name}.webp`;
+    const webpPath = path.join(dir, webpFilename);
+
+    // If it's already a webp file, optimize it in place via buffer
+    if (parsed.ext.toLowerCase() === '.webp') {
+      const buffer = await sharp(originalPath)
+        .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 80, effort: 4 })
+        .toBuffer();
+      fs.writeFileSync(originalPath, buffer);
+      return file;
+    }
+
+    // Convert non-webp to webp
+    await sharp(originalPath)
+      .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 80, effort: 4 })
+      .toFile(webpPath);
+
+    // Remove the old uncompressed file (png/jpg) to save disk space
+    if (originalPath !== webpPath && fs.existsSync(originalPath)) {
+      try {
+        fs.unlinkSync(originalPath);
+      } catch (e) {}
+    }
+
+    file.path = webpPath;
+    file.filename = webpFilename;
+    file.mimetype = 'image/webp';
+    return file;
+  } catch (err) {
+    console.warn('⚠️ compressReviewImageToWebp error:', err.message);
+    return file;
+  }
+};
+
+/**
+ * Compresses review video using ffmpeg (H.264 CRF 28, faststart)
+ */
+const compressReviewVideo = async (file) => {
+  return new Promise((resolve) => {
+    try {
+      const originalPath = file.path;
+      const dir = path.dirname(originalPath);
+      const parsed = path.parse(file.filename);
+      const compressedFilename = `yogkart-compressed-${parsed.name}.mp4`;
+      const compressedPath = path.join(dir, compressedFilename);
+
+      const ffmpegArgs = [
+        '-y',
+        '-i', originalPath,
+        '-vf', "scale='min(1280,iw)':-2",
+        '-vcodec', 'libx264',
+        '-crf', '28',
+        '-preset', 'fast',
+        '-acodec', 'aac',
+        '-b:a', '128k',
+        '-movflags', '+faststart',
+        compressedPath
+      ];
+
+      execFile('ffmpeg', ffmpegArgs, { timeout: 120000 }, (err) => {
+        if (err) {
+          console.warn('⚠️ ffmpeg video compression warning, fallback to original:', err.message);
+          return resolve(file);
+        }
+
+        if (fs.existsSync(compressedPath) && fs.statSync(compressedPath).size > 0) {
+          // Remove original uncompressed heavy video file
+          if (originalPath !== compressedPath && fs.existsSync(originalPath)) {
+            try {
+              fs.unlinkSync(originalPath);
+            } catch (e) {}
+          }
+          file.path = compressedPath;
+          file.filename = compressedFilename;
+          file.mimetype = 'video/mp4';
+          return resolve(file);
+        }
+
+        resolve(file);
+      });
+    } catch (err) {
+      console.warn('⚠️ compressReviewVideo exception:', err.message);
+      resolve(file);
+    }
+  });
+};
 
 // Product fields to always select
 const PRODUCT_FIELDS = `
@@ -765,14 +874,21 @@ const getProductReviews = async (req, res) => {
     }
 
     const reviewsRes = await query(
-      `SELECT id, product_id, user_id, user_name, rating, title, comment, is_verified_buyer, created_at
+      `SELECT id, product_id, user_id, user_name, rating, title, comment, images, video_url, is_verified_buyer, created_at
        FROM product_reviews
        WHERE product_id = $1 AND is_approved = TRUE
        ORDER BY created_at DESC`,
       [productId]
     );
 
-    const reviews = reviewsRes.rows;
+    const reviews = reviewsRes.rows.map(r => ({
+      ...r,
+      images: Array.isArray(r.images)
+        ? r.images
+        : (typeof r.images === 'string' ? JSON.parse(r.images || '[]') : (r.images ? [r.images] : [])),
+      video_url: r.video_url || null,
+      videoUrl: r.video_url || null
+    }));
     const totalReviews = reviews.length;
     const avgRating = totalReviews > 0
       ? (reviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / totalReviews)
@@ -797,14 +913,102 @@ const getProductReviews = async (req, res) => {
   }
 };
 
+// ── GET /api/products/:slug/reviews/can-review ──────────────
+const checkReviewEligibility = async (req, res) => {
+  try {
+    const { slug } = req.params;
+    const user = req.user;
+
+    if (!user || !user.id) {
+      return success(res, {
+        canReview: false,
+        isLoggedIn: false,
+        hasPurchased: false,
+        reason: 'not_logged_in',
+        message: 'Please log in to write a review'
+      });
+    }
+
+    await ensureDatabaseSchema();
+
+    let productId = parseInt(slug, 10);
+    if (isNaN(productId)) {
+      const prodRes = await query('SELECT id FROM products WHERE slug = $1 LIMIT 1', [slug]);
+      if (!prodRes.rows.length) return notFound(res, 'Product not found');
+      productId = prodRes.rows[0].id;
+    }
+
+    // Check if user purchased this product in any valid order
+    const purchaseCheck = await query(
+      `SELECT o.id, o.status, o.created_at
+       FROM orders o
+       JOIN order_items oi ON oi.order_id = o.id
+       WHERE oi.product_id = $1
+         AND (
+           o.user_id::text = $2::text
+           OR (o.customer_email IS NOT NULL AND LOWER(o.customer_email) = LOWER($3))
+           OR (o.address_phone IS NOT NULL AND o.address_phone = $4)
+         )
+         AND o.status NOT IN ('cancelled', 'refunded', 'failed')
+       ORDER BY o.created_at DESC
+       LIMIT 1`,
+      [productId, String(user.id), user.email || '', user.phone || '']
+    );
+
+    const hasPurchased = purchaseCheck.rows.length > 0;
+
+    // Check if already reviewed
+    const reviewRes = await query(
+      `SELECT id, rating, title, comment, images, video_url, created_at
+       FROM product_reviews
+       WHERE product_id = $1 AND user_id = $2
+       LIMIT 1`,
+      [productId, String(user.id)]
+    );
+
+    const alreadyReviewed = reviewRes.rows.length > 0;
+    const existingReview = alreadyReviewed ? {
+      ...reviewRes.rows[0],
+      images: Array.isArray(reviewRes.rows[0].images)
+        ? reviewRes.rows[0].images
+        : (typeof reviewRes.rows[0].images === 'string' ? JSON.parse(reviewRes.rows[0].images || '[]') : []),
+      video_url: reviewRes.rows[0].video_url || null,
+      videoUrl: reviewRes.rows[0].video_url || null
+    } : null;
+
+    return success(res, {
+      canReview: hasPurchased,
+      isLoggedIn: true,
+      hasPurchased,
+      alreadyReviewed,
+      existingReview,
+      userName: user.name || '',
+      message: hasPurchased
+        ? (alreadyReviewed ? 'You have already reviewed this product. You can update your review.' : 'Verified Buyer: You can write a review.')
+        : 'Only customers who have ordered this product can write a review.'
+    });
+  } catch (err) {
+    console.error('checkReviewEligibility error:', err);
+    return error(res, 'Failed to check review eligibility');
+  }
+};
+
 // ── POST /api/products/:slug/reviews ───────────────────────
 const addProductReview = async (req, res) => {
   try {
     const { slug } = req.params;
-    const { userName, rating, comment, title } = req.body;
+    const user = req.user;
 
-    if (!userName || !rating || !comment) {
-      return error(res, 'User name, rating (1-5), and review comment are required', 400);
+    // 1. Authentication check
+    if (!user || !user.id) {
+      return error(res, 'Please log in to submit a review', 401);
+    }
+
+    const { rating, comment, title } = req.body;
+    const userName = req.body.userName || user.name || 'Verified Customer';
+
+    if (!rating || !comment) {
+      return error(res, 'Rating (1-5) and review comment are required', 400);
     }
 
     const numRating = Math.max(1, Math.min(5, parseInt(rating, 10)));
@@ -817,14 +1021,120 @@ const addProductReview = async (req, res) => {
       productId = prodRes.rows[0].id;
     }
 
-    const insertRes = await query(
-      `INSERT INTO product_reviews (product_id, user_name, rating, title, comment, is_verified_buyer, is_approved)
-       VALUES ($1, $2, $3, $4, $5, TRUE, TRUE)
-       RETURNING *`,
-      [productId, String(userName).trim(), numRating, title ? String(title).trim() : null, String(comment).trim()]
+    // 2. Verified Buyer Check (User must have ordered this product)
+    const purchaseCheck = await query(
+      `SELECT o.id, o.status, o.created_at
+       FROM orders o
+       JOIN order_items oi ON oi.order_id = o.id
+       WHERE oi.product_id = $1
+         AND (
+           o.user_id::text = $2::text
+           OR (o.customer_email IS NOT NULL AND LOWER(o.customer_email) = LOWER($3))
+           OR (o.address_phone IS NOT NULL AND o.address_phone = $4)
+         )
+         AND o.status NOT IN ('cancelled', 'refunded', 'failed')
+       ORDER BY o.created_at DESC
+       LIMIT 1`,
+      [productId, String(user.id), user.email || '', user.phone || '']
     );
 
-    // Update product rating and review count
+    if (!purchaseCheck.rows.length) {
+      return error(
+        res,
+        'Only customers who have ordered this product can submit a review. (सिर्फ वही ग्राहक रिव्यू दे सकते हैं जिन्होंने यह प्रोडक्ट खरीदा हो)',
+        403
+      );
+    }
+
+    const verifiedOrderId = purchaseCheck.rows[0].id;
+
+    // 3. Process uploaded review media (Images -> WebP conversion, Video -> ffmpeg compression)
+    let imageUrls = [];
+    let videoUrl = req.body.existingVideo ? String(req.body.existingVideo).trim() : null;
+
+    // Existing images (if user is editing their review)
+    if (req.body.existingImages) {
+      try {
+        const parsed = typeof req.body.existingImages === 'string'
+          ? JSON.parse(req.body.existingImages)
+          : req.body.existingImages;
+        if (Array.isArray(parsed)) {
+          imageUrls.push(...parsed.filter(Boolean));
+        }
+      } catch {
+        // ignore invalid JSON
+      }
+    }
+
+    // Separate incoming files into images and videos
+    let rawImageFiles = [];
+    let rawVideoFiles = [];
+
+    if (req.files) {
+      if (Array.isArray(req.files)) {
+        for (const f of req.files) {
+          if (f.mimetype && f.mimetype.startsWith('video/')) {
+            rawVideoFiles.push(f);
+          } else {
+            rawImageFiles.push(f);
+          }
+        }
+      } else if (typeof req.files === 'object') {
+        if (Array.isArray(req.files.images)) {
+          rawImageFiles.push(...req.files.images);
+        }
+        if (Array.isArray(req.files.video)) {
+          rawVideoFiles.push(...req.files.video);
+        }
+      }
+    }
+
+    // Compress & convert each image to WebP (saving maximum disk space)
+    for (const imgFile of rawImageFiles) {
+      const webpFile = await compressReviewImageToWebp(imgFile);
+      ensureDualStorageCopy(webpFile, 'reviews');
+      const filename = webpFile.filename;
+      const fileUrl = buildFileUrl(req, 'reviews', filename);
+      imageUrls.push(fileUrl);
+    }
+
+    // Limit to max 5 images
+    imageUrls = imageUrls.slice(0, 5);
+
+    // Compress video using ffmpeg if uploaded (H.264 CRF 28 + faststart)
+    if (rawVideoFiles.length > 0) {
+      const compressedVideoFile = await compressReviewVideo(rawVideoFiles[0]);
+      ensureDualStorageCopy(compressedVideoFile, 'reviews');
+      videoUrl = buildFileUrl(req, 'reviews', compressedVideoFile.filename);
+    }
+
+    // 4. Insert or Update review (1 review per product per customer)
+    const existingReviewRes = await query(
+      `SELECT id FROM product_reviews WHERE product_id = $1 AND user_id = $2 LIMIT 1`,
+      [productId, String(user.id)]
+    );
+
+    let reviewRow;
+    if (existingReviewRes.rows.length > 0) {
+      const updateRes = await query(
+        `UPDATE product_reviews
+         SET user_name = $1, rating = $2, title = $3, comment = $4, images = $5::jsonb, video_url = $6, order_id = $7, is_verified_buyer = TRUE, is_approved = TRUE, updated_at = NOW()
+         WHERE id = $8
+         RETURNING *`,
+        [String(userName).trim(), numRating, title ? String(title).trim() : null, String(comment).trim(), JSON.stringify(imageUrls), videoUrl, verifiedOrderId, existingReviewRes.rows[0].id]
+      );
+      reviewRow = updateRes.rows[0];
+    } else {
+      const insertRes = await query(
+        `INSERT INTO product_reviews (product_id, user_id, user_name, rating, title, comment, images, video_url, order_id, is_verified_buyer, is_approved)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, TRUE, TRUE)
+         RETURNING *`,
+        [productId, String(user.id), String(userName).trim(), numRating, title ? String(title).trim() : null, String(comment).trim(), JSON.stringify(imageUrls), videoUrl, verifiedOrderId]
+      );
+      reviewRow = insertRes.rows[0];
+    }
+
+    // 5. Update product rating and review count
     const statsRes = await query(
       `SELECT COUNT(*)::int AS total, AVG(rating)::numeric(3,1) AS avg_rating
        FROM product_reviews
@@ -838,7 +1148,14 @@ const addProductReview = async (req, res) => {
       );
     }
 
-    return success(res, { review: insertRes.rows[0] }, 'Review submitted successfully');
+    return success(res, {
+      review: {
+        ...reviewRow,
+        images: imageUrls,
+        video_url: videoUrl,
+        videoUrl: videoUrl
+      }
+    }, 'Review submitted successfully');
   } catch (err) {
     console.error('addProductReview error:', err);
     return error(res, 'Failed to submit product review');
@@ -902,6 +1219,7 @@ module.exports = {
   getProductVariations,
   getProductReviews,
   addProductReview,
+  checkReviewEligibility,
   getReviewsSummary,
   getFeaturedTestimonials
 };

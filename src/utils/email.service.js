@@ -171,7 +171,15 @@ const TEMPLATES = {
       <p style="text-align:right;font-size:17px;">
         <strong>Total: <span style="color:${TEAL};">&#8377;${Number(total).toLocaleString('en-IN')}</span></strong>
       </p>
-      <p>We will notify you once your order is dispatched.</p>
+      <div style="margin:24px 0 16px 0;padding:18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;text-align:center;">
+        <p style="margin:0 0 6px 0;font-size:14px;color:#0f172a;"><strong>Order Tracking & Email Verification</strong></p>
+        <p style="margin:0 0 14px 0;font-size:12px;color:#64748b;">Verify your email and track package delivery progress in real time:</p>
+        <a href="${process.env.FRONTEND_URL || 'https://yogkart.com'}/orders?track=${orderId}"
+           style="background:${TEAL};color:#fff;padding:10px 22px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;display:inline-block;">
+          Track Order & Verify Email &#8594;
+        </a>
+      </div>
+      <p style="color:#64748b;font-size:13px;">We will notify you once your order is dispatched.</p>
     `),
   }),
 

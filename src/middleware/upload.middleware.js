@@ -11,7 +11,12 @@ ensureStorageDirs();
  */
 const generateSeoFilename = (originalname, customTitle) => {
   const ext = path.extname(originalname || '').toLowerCase();
-  const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.svg'].includes(ext) ? ext : '.jpg';
+  const videoExts = ['.mp4', '.webm', '.mov', '.mkv', '.avi'];
+  const imageExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.svg'];
+  let safeExt = ext;
+  if (!videoExts.includes(ext) && !imageExts.includes(ext) && ext !== '.pdf') {
+    safeExt = '.jpg';
+  }
 
   const baseText = customTitle || path.basename(originalname, ext);
 
@@ -62,13 +67,18 @@ const fileFilter = (req, file, cb) => {
     'image/webp',
     'image/gif',
     'image/svg+xml',
-    'application/pdf'
+    'application/pdf',
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+    'video/x-msvideo',
+    'video/mpeg'
   ];
 
   if (allowedMimeTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Invalid file type. Only JPEG, PNG, WEBP, GIF, SVG, and PDF files are allowed.'), false);
+    cb(new Error('Invalid file type. Only standard images (JPEG, PNG, WEBP), videos (MP4, WEBM, MOV), and PDF files are allowed.'), false);
   }
 };
 
@@ -76,7 +86,7 @@ const upload = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: 10 * 1024 * 1024, // 10 MB limit
+    fileSize: 60 * 1024 * 1024, // 60 MB limit to support video uploads
   }
 });
 

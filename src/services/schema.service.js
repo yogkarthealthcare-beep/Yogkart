@@ -48,16 +48,22 @@ CREATE TABLE IF NOT EXISTS site_settings (
 CREATE TABLE IF NOT EXISTS product_reviews (
   id SERIAL PRIMARY KEY,
   product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  user_id INTEGER,
+  user_id VARCHAR(100),
   user_name VARCHAR(100) NOT NULL,
   rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
   title VARCHAR(255),
   comment TEXT NOT NULL,
+  images JSONB DEFAULT '[]'::jsonb,
+  order_id VARCHAR(100),
   is_verified_buyer BOOLEAN DEFAULT TRUE,
   is_approved BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE product_reviews ALTER COLUMN user_id TYPE VARCHAR(100) USING user_id::varchar;
+ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS images JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS order_id VARCHAR(100);
+ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS video_url VARCHAR(500);
 CREATE INDEX IF NOT EXISTS idx_product_reviews_product_id ON product_reviews(product_id);
 
 -- Default settings seed

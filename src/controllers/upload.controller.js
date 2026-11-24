@@ -243,5 +243,7 @@ module.exports = {
   uploadMultipleFiles,
   deleteUploadedFile,
   verifyImageExistence,
+  buildFileUrl,
+  ensureDualStorageCopy,
 };
 

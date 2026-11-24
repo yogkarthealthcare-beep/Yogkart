@@ -54,6 +54,7 @@ const ALLOWED_CATEGORIES = [
   'categories',
   'users',
   'blogs',
+  'reviews',
   'other'
 ];
 
