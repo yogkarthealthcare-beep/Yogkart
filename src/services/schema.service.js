@@ -66,6 +66,16 @@ ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS order_id VARCHAR(100);
 ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS video_url VARCHAR(500);
 CREATE INDEX IF NOT EXISTS idx_product_reviews_product_id ON product_reviews(product_id);
 
+-- 4. Ensure Address & Order coordinate columns exist for map pin-picker
+ALTER TABLE addresses
+  ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION,
+  ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+
+ALTER TABLE orders
+  ADD COLUMN IF NOT EXISTS address_line2 TEXT,
+  ADD COLUMN IF NOT EXISTS address_latitude DOUBLE PRECISION,
+  ADD COLUMN IF NOT EXISTS address_longitude DOUBLE PRECISION;
+
 -- Default settings seed
 INSERT INTO site_settings (setting_key, setting_value, description)
 VALUES (

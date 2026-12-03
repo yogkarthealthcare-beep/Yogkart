@@ -1,9 +1,17 @@
 const { query }  = require('../config/database');
 const { success, badRequest, error, notFound } = require('../utils/response');
+const { ensureDatabaseSchema } = require('../services/schema.service');
+
+const toNullableCoord = (val) => {
+  if (val === undefined || val === null || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
 
 // ── GET /api/addresses ────────────────────────────────────────────────────────
 const getAddresses = async (req, res) => {
   try {
+    await ensureDatabaseSchema();
     const result = await query(
       `SELECT * FROM addresses WHERE user_id = $1 ORDER BY is_default DESC, created_at DESC`,
       [req.user.id]
@@ -18,7 +26,8 @@ const getAddresses = async (req, res) => {
 // ── POST /api/addresses ───────────────────────────────────────────────────────
 const addAddress = async (req, res) => {
   try {
-    const { name, phone, line1, line2, city, state, pincode, is_default = false } = req.body;
+    await ensureDatabaseSchema();
+    const { name, phone, line1, line2, city, state, pincode, is_default = false, latitude, longitude } = req.body;
 
     if (!name || !phone || !line1 || !city || !state || !pincode)
       return badRequest(res, 'name, phone, line1, city, state, pincode are required');
@@ -32,10 +41,22 @@ const addAddress = async (req, res) => {
     }
 
     const result = await query(
-      `INSERT INTO addresses (user_id, name, phone, line1, line2, city, state, pincode, is_default)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      `INSERT INTO addresses (user_id, name, phone, line1, line2, city, state, pincode, is_default, latitude, longitude)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        RETURNING *`,
-      [req.user.id, name, phone, line1, line2 || null, city, state, pincode, is_default]
+      [
+        req.user.id,
+        name,
+        phone,
+        line1,
+        line2 || null,
+        city,
+        state,
+        pincode,
+        is_default,
+        toNullableCoord(latitude),
+        toNullableCoord(longitude)
+      ]
     );
 
     return success(res, result.rows[0], 'Address saved successfully');
@@ -48,8 +69,9 @@ const addAddress = async (req, res) => {
 // ── PUT /api/addresses/:id ────────────────────────────────────────────────────
 const updateAddress = async (req, res) => {
   try {
+    await ensureDatabaseSchema();
     const { id } = req.params;
-    const { name, phone, line1, line2, city, state, pincode, is_default } = req.body;
+    const { name, phone, line1, line2, city, state, pincode, is_default, latitude, longitude } = req.body;
 
     // Verify ownership
     const owns = await query(
@@ -64,10 +86,24 @@ const updateAddress = async (req, res) => {
 
     const result = await query(
       `UPDATE addresses
-       SET name=$1, phone=$2, line1=$3, line2=$4, city=$5, state=$6, pincode=$7, is_default=$8
-       WHERE id=$9 AND user_id=$10
+       SET name=$1, phone=$2, line1=$3, line2=$4, city=$5, state=$6, pincode=$7, is_default=$8,
+           latitude=COALESCE($9, latitude), longitude=COALESCE($10, longitude)
+       WHERE id=$11 AND user_id=$12
        RETURNING *`,
-      [name, phone, line1, line2 || null, city, state, pincode, is_default ?? false, id, req.user.id]
+      [
+        name,
+        phone,
+        line1,
+        line2 || null,
+        city,
+        state,
+        pincode,
+        is_default ?? false,
+        toNullableCoord(latitude),
+        toNullableCoord(longitude),
+        id,
+        req.user.id
+      ]
     );
 
     return success(res, result.rows[0], 'Address updated');

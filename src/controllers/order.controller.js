@@ -2,6 +2,13 @@ const { query, getClient } = require('../config/database');
 const { success, created, notFound, error, paginated, forbidden } = require('../utils/response');
 const { calculateDiscount, normalizeCode } = require('./coupon.controller');
 const invoiceService = require('../services/invoice.service');
+const { ensureDatabaseSchema } = require('../services/schema.service');
+
+const toNullableCoord = (val) => {
+  if (val === undefined || val === null || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
 
 const generateOrderId = () => {
   const ts = Date.now().toString().slice(-8);
@@ -70,21 +77,25 @@ const placeOrder = async (req, res) => {
       }
     }
 
+    await ensureDatabaseSchema();
+
     // 2. Insert order with UTM and tracking info (Task 2.1 & 2.4)
     await client.query(
       `INSERT INTO orders (
         id, user_id, status, subtotal, discount, delivery_fee, tax, total,
         payment_method, payment_status,
-        address_name, address_phone, address_line1, address_city, address_state, address_pincode,
+        address_name, address_phone, address_line1, address_line2, address_city, address_state, address_pincode,
+        address_latitude, address_longitude,
         expected_delivery, coupon_code, coupon_discount,
         customer_email, utm_source, utm_medium, utm_campaign, utm_content, utm_term, gclid, fbclid
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
       [
         orderId, userId, initialStatus,
         subtotal, Number(discount) + couponDiscount, delivery_fee, tax, totalAmount,
         payment_method, initialPaymentStatus,
-        address.name, address.phone, address.line1,
+        address.name, address.phone, address.line1, address.line2 || null,
         address.city, address.state, address.pincode,
+        toNullableCoord(address.latitude), toNullableCoord(address.longitude),
         expectedDelivery, couponCode || null, couponDiscount,
         customerEmail,
         utm?.utm_source || null,
@@ -445,9 +456,12 @@ const getOrderByIdAndPhone = async (orderId, phone) => {
       name: order.address_name || '',
       phone: order.address_phone || '',
       line1: order.address_line1 || '',
+      line2: order.address_line2 || undefined,
       city: order.address_city || '',
       state: order.address_state || '',
       pincode: order.address_pincode || '',
+      latitude: order.address_latitude ?? undefined,
+      longitude: order.address_longitude ?? undefined,
     },
     items: (order.items ?? [])
       .filter(item => item && (item.id !== null || item.product_id !== null))
@@ -488,9 +502,12 @@ const getOrderById = async (orderId, userId = null) => {
       name: order.address_name || '',
       phone: order.address_phone || '',
       line1: order.address_line1 || '',
+      line2: order.address_line2 || undefined,
       city: order.address_city || '',
       state: order.address_state || '',
       pincode: order.address_pincode || '',
+      latitude: order.address_latitude ?? undefined,
+      longitude: order.address_longitude ?? undefined,
     },
     items: (order.items ?? [])
       .filter(item => item && (item.id !== null || item.product_id !== null))

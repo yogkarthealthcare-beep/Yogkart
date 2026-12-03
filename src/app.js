@@ -48,6 +48,7 @@ const navigationRoutes      = require('./routes/navigation.routes');
 const settingsRoutes        = require('./routes/settings.routes');
 const newsletterRoutes      = require('./routes/newsletter.routes');
 const adminNewsletterRoutes = require('./routes/admin.newsletter.routes');
+const geocodeRoutes         = require('./routes/geocode.routes');
 const { ensureNewsletterSchema } = require('./services/newsletter.service');
 const adminMarketingEmailsRoutes = require('./routes/admin.marketingEmails.routes');
 const { ensureMarketingEmailsSchema } = require('./services/marketingEmails.service');
@@ -228,6 +229,7 @@ app.use('/api/navigation',               navigationRoutes);
 app.use('/api/settings',                 settingsRoutes);
 app.use('/api/newsletter',               newsletterRoutes);
 app.use('/api/customer-contacts',        newsletterRoutes);
+app.use('/api/geocode',                  geocodeRoutes);
 
 
 // 404
