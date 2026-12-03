@@ -100,7 +100,7 @@ const buildSchema = (product, seo) => {
     sku: cleanText(product.sku || product.id || ''),
     brand: {
       '@type': 'Brand',
-      name: cleanText(product.brand),
+      name: cleanText(product.brand) || 'YogKart',
     },
     category: categoryName(product),
     url: seo.canonical_url,
@@ -111,6 +111,12 @@ const buildSchema = (product, seo) => {
       price: Number(product.price || 0).toFixed(2),
       availability,
       itemCondition: 'https://schema.org/NewCondition',
+      seller: {
+        '@type': 'Organization',
+        '@id': `${SITE_URL}/#organization`,
+        name: 'Yogkart Healthcare Private Limited',
+        alternateName: 'YogKart',
+      },
     },
   };
 };
@@ -148,7 +154,7 @@ const scoreSeo = (seo, product) => {
 
 const templateSeo = (product) => {
   const name = cleanText(product.name);
-  const brand = cleanText(product.brand);
+  const brand = cleanText(product.brand) || 'YogKart';
   const category = categoryName(product) || 'Health & Wellness';
   const benefits = unique([
     ...asArray(product.key_benefits),

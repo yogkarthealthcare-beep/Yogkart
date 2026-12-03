@@ -329,7 +329,9 @@ const getSocialPreview = async (req, res) => {
         itemCondition: 'https://schema.org/NewCondition',
         seller: {
           '@type': 'Organization',
-          name: 'Yogkart'
+          '@id': `${SITE_URL}/#organization`,
+          name: 'Yogkart Healthcare Private Limited',
+          alternateName: 'YogKart'
         }
       }
     };

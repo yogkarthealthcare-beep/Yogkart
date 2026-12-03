@@ -34,13 +34,24 @@ const generateSchemaOrgData = (type, data = {}) => {
       return {
         '@context': baseContext,
         '@type': 'WebSite',
-        name: 'Yogkart International',
-        url: SITE_URL,
+        '@id': `${SITE_URL}/#website`,
+        name: 'YogKart',
+        alternateName: [
+          'Yogkart',
+          'yogkart.com',
+          'Yogkart Healthcare',
+          'Yogkart Healthcare Private Limited'
+        ],
+        url: `${SITE_URL}/`,
+        description: 'Official online store of Yogkart Healthcare Private Limited to buy natural herbal products online — neem wood combs, bamboo toothbrushes for teeth, handmade herbal goat milk and papaya soaps, and wellness essentials with minimal plastic usage.',
+        publisher: {
+          '@id': `${SITE_URL}/#organization`
+        },
         potentialAction: {
           '@type': 'SearchAction',
           target: {
             '@type': 'EntryPoint',
-            urlTemplate: `${SITE_URL}/search?q={search_term_string}`
+            urlTemplate: `${SITE_URL}/products?search={search_term_string}`
           },
           'query-input': 'required name=search_term_string'
         }
@@ -50,20 +61,39 @@ const generateSchemaOrgData = (type, data = {}) => {
       return {
         '@context': baseContext,
         '@type': 'Organization',
-        name: 'Yogkart International',
-        url: SITE_URL,
-        logo: `${SITE_URL}/assets/images/logo.png`,
-        sameAs: [
-          'https://facebook.com/yogkart',
-          'https://instagram.com/yogkart',
-          'https://twitter.com/yogkart',
-          'https://linkedin.com/company/yogkart'
+        '@id': `${SITE_URL}/#organization`,
+        name: 'Yogkart Healthcare Private Limited',
+        legalName: 'Yogkart Healthcare Private Limited',
+        alternateName: [
+          'YogKart',
+          'Yogkart',
+          'Yogkart Healthcare',
+          'Yogkart Healthcare Pvt. Ltd.',
+          'yogkart.com'
         ],
+        url: `${SITE_URL}/`,
+        logo: {
+          '@type': 'ImageObject',
+          url: `${SITE_URL}/assets/images/logo-full.png`
+        },
+        description: 'Yogkart Healthcare Private Limited (YogKart) is an Indian e-commerce platform offering natural herbal products online for hair care, skin care, oral care, and wellness — including original neem wood combs, bamboo brushes for teeth, handmade herbal goat milk soaps, and papaya soaps with minimal plastic usage.',
+        knowsAbout: [
+          'Natural herbal products online for hair care, skin care, and wellness',
+          'Original neem wood comb and wide tooth wooden hair combs',
+          'Eco-conscious bamboo brush for teeth with soft bristles',
+          'Handmade herbal papaya soap and herbal goat milk soap for gentle cleansing',
+          'Eco-conscious personal care essentials with minimal plastic usage'
+        ],
+        areaServed: {
+          '@type': 'Country',
+          name: 'India'
+        },
         contactPoint: {
           '@type': 'ContactPoint',
-          telephone: '+91-9876543210',
-          contactType: 'customer service',
-          availableLanguage: ['English', 'Hindi', 'Arabic', 'French']
+          contactType: 'customer support',
+          url: `${SITE_URL}/contact`,
+          areaServed: 'IN',
+          availableLanguage: ['English', 'Hindi']
         }
       };
 
@@ -196,8 +226,15 @@ const generateSchemaOrgData = (type, data = {}) => {
       return {
         '@context': baseContext,
         '@type': 'WebSite',
-        name: 'Yogkart',
-        url: SITE_URL
+        '@id': `${SITE_URL}/#website`,
+        name: 'YogKart',
+        alternateName: [
+          'Yogkart',
+          'yogkart.com',
+          'Yogkart Healthcare',
+          'Yogkart Healthcare Private Limited'
+        ],
+        url: `${SITE_URL}/`
       };
   }
 };

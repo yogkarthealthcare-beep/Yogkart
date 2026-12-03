@@ -874,10 +874,13 @@ const getProductReviews = async (req, res) => {
     }
 
     const reviewsRes = await query(
-      `SELECT id, product_id, user_id, user_name, rating, title, comment, images, video_url, is_verified_buyer, created_at
-       FROM product_reviews
-       WHERE product_id = $1 AND is_approved = TRUE
-       ORDER BY created_at DESC`,
+      `SELECT pr.id, pr.product_id, pr.user_id, pr.user_name, pr.rating, pr.title, pr.comment,
+              pr.images, pr.video_url, pr.is_verified_buyer, pr.created_at,
+              u.avatar AS user_avatar
+       FROM product_reviews pr
+       LEFT JOIN users u ON u.id::text = pr.user_id::text
+       WHERE pr.product_id = $1 AND pr.is_approved = TRUE
+       ORDER BY pr.created_at DESC`,
       [productId]
     );
 
@@ -887,7 +890,9 @@ const getProductReviews = async (req, res) => {
         ? r.images
         : (typeof r.images === 'string' ? JSON.parse(r.images || '[]') : (r.images ? [r.images] : [])),
       video_url: r.video_url || null,
-      videoUrl: r.video_url || null
+      videoUrl: r.video_url || null,
+      user_avatar: r.user_avatar || null,
+      userAvatar: r.user_avatar || null
     }));
     const totalReviews = reviews.length;
     const avgRating = totalReviews > 0
