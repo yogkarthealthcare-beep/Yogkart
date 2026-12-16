@@ -33,8 +33,9 @@ exports.generateInvoicePdf = (order, items = []) => {
         .fillColor(textGray)
         .fontSize(9)
         .font('Helvetica')
-        .text('Yogkart Healthcare Private Limited', 40, 68)
-        .text('Email: support@yogkart.com | Web: www.yogkart.com', 40, 80);
+        .text('Yogkart Healthcare Private Limited | CIN: U86900UP2023PTC193852 | GSTIN: 09AABCY7670C1Z5', 40, 66)
+        .text('302/2 A, Mangla Vihar 2, Kanpur Nagar, Kanpur, Uttar Pradesh, 208021, India', 40, 78)
+        .text(`${process.env.SUPPORT_EMAIL ? `Email: ${process.env.SUPPORT_EMAIL} | ` : ''}Web: https://yogkart.com`, 40, 90);
 
       // Invoice Title Badge
       doc

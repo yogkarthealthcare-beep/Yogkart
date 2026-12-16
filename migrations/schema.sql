@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS users (
   avatar                TEXT,
   provider              VARCHAR(50),
   google_id             VARCHAR(255),
+  facebook_id           VARCHAR(255),
   is_temporary_data     BOOLEAN NOT NULL DEFAULT FALSE,
   is_profile_completed  BOOLEAN NOT NULL DEFAULT TRUE,
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -89,6 +90,25 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+-- ── OAuth Provider Settings (Google & Facebook) ──────────
+CREATE TABLE IF NOT EXISTS oauth_provider_settings (
+  id                      UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  provider                VARCHAR(30) NOT NULL UNIQUE CHECK (provider IN ('google', 'facebook')),
+  is_enabled              BOOLEAN NOT NULL DEFAULT FALSE,
+  client_id_encrypted     TEXT,
+  client_secret_encrypted TEXT,
+  callback_url            TEXT,
+  fallback_url            TEXT,
+  updated_by              UUID REFERENCES admins(id) ON DELETE SET NULL,
+  created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_oauth_provider_settings_updated ON oauth_provider_settings;
+CREATE TRIGGER trg_oauth_provider_settings_updated
+  BEFORE UPDATE ON oauth_provider_settings
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ── Refresh Tokens ─────────────────────────────────────
 CREATE TABLE IF NOT EXISTS refresh_tokens (

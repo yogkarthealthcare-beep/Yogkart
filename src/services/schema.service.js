@@ -76,6 +76,40 @@ ALTER TABLE orders
   ADD COLUMN IF NOT EXISTS address_latitude DOUBLE PRECISION,
   ADD COLUMN IF NOT EXISTS address_longitude DOUBLE PRECISION;
 
+-- 5. Multi-key Google Maps API configuration with single active key guarantee
+CREATE TABLE IF NOT EXISTS google_maps_api_keys (
+  id SERIAL PRIMARY KEY,
+  label VARCHAR(120) NOT NULL,
+  api_key TEXT NOT NULL,
+  map_id VARCHAR(120),
+  is_active BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_active_google_maps_key
+  ON google_maps_api_keys (is_active)
+  WHERE is_active = TRUE;
+
+-- 6. Encrypted OAuth Login Provider Configuration (Google & Facebook)
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS facebook_id VARCHAR(255);
+
+CREATE TABLE IF NOT EXISTS oauth_provider_settings (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  provider VARCHAR(30) NOT NULL UNIQUE CHECK (provider IN ('google', 'facebook')),
+  is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  client_id_encrypted TEXT,
+  client_secret_encrypted TEXT,
+  callback_url TEXT,
+  fallback_url TEXT,
+  updated_by UUID REFERENCES admins(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Default settings seed
 INSERT INTO site_settings (setting_key, setting_value, description)
 VALUES (

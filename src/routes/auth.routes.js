@@ -38,20 +38,28 @@ router.post('/login', [
   body('password').notEmpty().withMessage('Password required'),
 ], validate, ctrl.login);
 
+router.get('/social/config', ctrl.getSocialConfig);
+
 router.post('/social/:provider', [
   param('provider').isIn(['google', 'facebook', 'linkedin']).withMessage('Valid provider required'),
-  body('uid').optional().notEmpty(),
+  body('uid').optional().isString(),
   body('email').optional().isEmail().normalizeEmail(),
   body('name').optional().trim().isLength({ min: 1 }),
+  body('idToken').optional().isString(),
   body('accessToken').optional().isString(),
   body('code').optional().isString(),
+  body('redirectUri').optional().isString(),
   body().custom((value, { req }) => {
-    if (req.params.provider === 'linkedin') {
+    const provider = req.params.provider;
+    if (provider === 'linkedin') {
       if (!req.body.accessToken && !req.body.code && (!req.body.uid || !req.body.email || !req.body.name))
         throw new Error('LinkedIn requires code/accessToken or email, name, uid');
-    } else {
-      if (!req.body.uid || !req.body.email || !req.body.name)
-        throw new Error('uid, email and name are required');
+    } else if (provider === 'google') {
+      if (!req.body.idToken && !req.body.code && !req.body.accessToken)
+        throw new Error('Google authentication requires idToken, code, or accessToken');
+    } else if (provider === 'facebook') {
+      if (!req.body.code && !req.body.accessToken)
+        throw new Error('Facebook authentication requires code or accessToken');
     }
     return true;
   }),
@@ -69,7 +77,15 @@ router.put('/change-password', protect, [
   body('newPassword').isLength({ min: 6 }).withMessage('Min 6 characters'),
 ], validate, ctrl.changePassword);
 
-// ── Google ────────────────────────────────────────────────
+// ── Google & Facebook OAuth ────────────────────────────────
+router.get('/google/callback', (req, res, next) => {
+  req.params.provider = 'google';
+  return ctrl.oauthRedirectCallback(req, res, next);
+});
+router.get('/facebook/callback', (req, res, next) => {
+  req.params.provider = 'facebook';
+  return ctrl.oauthRedirectCallback(req, res, next);
+});
 router.post('/google', [
   body('idToken').notEmpty().withMessage('Google idToken required'),
 ], validate, googleCtrl.googleLogin);

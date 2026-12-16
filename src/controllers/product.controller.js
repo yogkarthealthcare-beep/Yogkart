@@ -6,6 +6,7 @@ const { success, notFound, error, paginated } = require('../utils/response');
 const { ensureDatabaseSchema } = require('../services/schema.service');
 const { BESTSELLER_JOIN, BADGE_SELECT_EXPRESSION } = require('../services/badge.service');
 const { buildFileUrl, ensureDualStorageCopy } = require('./upload.controller');
+const { resolveRedirectSlug } = require('../config/slugRedirects');
 
 let sharp;
 try {
@@ -440,7 +441,13 @@ const getProduct = async (req, res) => {
         [req.params.slug]
       );
     }
-    if (result.rows.length === 0) return notFound(res, 'Product not found');
+    if (result.rows.length === 0) {
+      const redirectedSlug = resolveRedirectSlug(req.params.slug);
+      if (redirectedSlug) {
+        return success(res, { redirectToSlug: redirectedSlug });
+      }
+      return notFound(res, 'Product not found');
+    }
 
     const product = result.rows[0];
 

@@ -49,6 +49,7 @@ const settingsRoutes        = require('./routes/settings.routes');
 const newsletterRoutes      = require('./routes/newsletter.routes');
 const adminNewsletterRoutes = require('./routes/admin.newsletter.routes');
 const geocodeRoutes         = require('./routes/geocode.routes');
+const googleMapsKeyCtrl     = require('./controllers/googleMapsKey.controller');
 const { ensureNewsletterSchema } = require('./services/newsletter.service');
 const adminMarketingEmailsRoutes = require('./routes/admin.marketingEmails.routes');
 const { ensureMarketingEmailsSchema } = require('./services/marketingEmails.service');
@@ -169,7 +170,7 @@ app.get('/health', (req, res) => {
     timestamp:   new Date().toISOString(),
   });
 });
-app.get('/sitemap-index.xml', seoController.sitemapIndex);
+app.get('/sitemap-index.xml', seoController.masterSitemapIndex);
 app.get('/sitemap.xml', seoController.sitemapIndex);
 app.get('/sitemap-blogs.xml', seoController.blogsSitemap);
 app.get('/sitemap-:locale.xml', seoController.localeSitemap);
@@ -229,6 +230,7 @@ app.use('/api/navigation',               navigationRoutes);
 app.use('/api/settings',                 settingsRoutes);
 app.use('/api/newsletter',               newsletterRoutes);
 app.use('/api/customer-contacts',        newsletterRoutes);
+app.get('/api/config/google-maps',       googleMapsKeyCtrl.getPublicConfig);
 app.use('/api/geocode',                  geocodeRoutes);
 
 

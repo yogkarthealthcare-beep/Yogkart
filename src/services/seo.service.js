@@ -6,20 +6,13 @@ const SITE_URL = String(
 
 /**
  * BCP-47 Reciprocal Hreflang Tags Generator
+ * Single canonical origin until locale-prefixed routes exist in Angular
  */
 const generateHreflangs = (path = '/') => {
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const cleanPath = path === '/' ? '' : (String(path).startsWith('/') ? path : `/${path}`);
   return [
-    { rel: 'alternate', hreflang: 'x-default', href: `${SITE_URL}/en-in${cleanPath}` },
-    { rel: 'alternate', hreflang: 'en-IN', href: `${SITE_URL}/en-in${cleanPath}` },
-    { rel: 'alternate', hreflang: 'hi-IN', href: `${SITE_URL}/hi-in${cleanPath}` },
-    { rel: 'alternate', hreflang: 'en-US', href: `${SITE_URL}/en-us${cleanPath}` },
-    { rel: 'alternate', hreflang: 'en-GB', href: `${SITE_URL}/en-gb${cleanPath}` },
-    { rel: 'alternate', hreflang: 'en-CA', href: `${SITE_URL}/en-ca${cleanPath}` },
-    { rel: 'alternate', hreflang: 'fr-CA', href: `${SITE_URL}/fr-ca${cleanPath}` },
-    { rel: 'alternate', hreflang: 'ar-AE', href: `${SITE_URL}/ar-ae${cleanPath}` },
-    { rel: 'alternate', hreflang: 'en-AE', href: `${SITE_URL}/en-ae${cleanPath}` },
-    { rel: 'alternate', hreflang: 'en-AU', href: `${SITE_URL}/en-au${cleanPath}` }
+    { rel: 'alternate', hreflang: 'x-default', href: `${SITE_URL}${cleanPath}` },
+    { rel: 'alternate', hreflang: 'en-IN', href: `${SITE_URL}${cleanPath}` }
   ];
 };
 
@@ -64,6 +57,8 @@ const generateSchemaOrgData = (type, data = {}) => {
         '@id': `${SITE_URL}/#organization`,
         name: 'Yogkart Healthcare Private Limited',
         legalName: 'Yogkart Healthcare Private Limited',
+        foundingDate: '2023-12-11',
+        taxID: '09AABCY7670C1Z5',
         alternateName: [
           'YogKart',
           'Yogkart',
@@ -75,6 +70,14 @@ const generateSchemaOrgData = (type, data = {}) => {
         logo: {
           '@type': 'ImageObject',
           url: `${SITE_URL}/assets/images/logo-full.png`
+        },
+        address: {
+          '@type': 'PostalAddress',
+          streetAddress: '302/2 A, Mangla Vihar 2, Kanpur Nagar',
+          addressLocality: 'Kanpur',
+          addressRegion: 'Uttar Pradesh',
+          postalCode: '208021',
+          addressCountry: 'IN'
         },
         description: 'Yogkart Healthcare Private Limited (YogKart) is an Indian e-commerce platform offering natural herbal products online for hair care, skin care, oral care, and wellness — including original neem wood combs, bamboo brushes for teeth, handmade herbal goat milk soaps, and papaya soaps with minimal plastic usage.',
         knowsAbout: [
@@ -92,6 +95,8 @@ const generateSchemaOrgData = (type, data = {}) => {
           '@type': 'ContactPoint',
           contactType: 'customer support',
           url: `${SITE_URL}/contact`,
+          ...(process.env.SUPPORT_PHONE ? { telephone: process.env.SUPPORT_PHONE } : {}),
+          ...(process.env.SUPPORT_EMAIL ? { email: process.env.SUPPORT_EMAIL } : {}),
           areaServed: 'IN',
           availableLanguage: ['English', 'Hindi']
         }
@@ -187,20 +192,22 @@ const generateSchemaOrgData = (type, data = {}) => {
       return {
         '@context': baseContext,
         '@type': 'Article',
-        headline: data.title || 'Yoga and Mindful Living',
-        image: [data.image || `${SITE_URL}/assets/images/blog-banner.jpg`],
+        headline: data.title || 'Natural & Herbal Personal Care Guide',
+        image: [data.image || `${SITE_URL}/assets/images/logo-full.png`],
         datePublished: data.publishedAt || new Date().toISOString(),
         dateModified: data.updatedAt || new Date().toISOString(),
         author: {
-          '@type': 'Person',
-          name: data.authorName || 'Yogkart Editorial Board'
+          '@type': 'Organization',
+          name: data.authorName || 'Yogkart Healthcare Editorial Team'
         },
         publisher: {
           '@type': 'Organization',
-          name: 'Yogkart',
+          '@id': `${SITE_URL}/#organization`,
+          name: 'Yogkart Healthcare Private Limited',
+          alternateName: 'YogKart',
           logo: {
             '@type': 'ImageObject',
-            url: `${SITE_URL}/assets/images/logo.png`
+            url: `${SITE_URL}/assets/images/logo-full.png`
           }
         }
       };
@@ -210,8 +217,14 @@ const generateSchemaOrgData = (type, data = {}) => {
         '@context': baseContext,
         '@type': 'FAQPage',
         mainEntity: (data.faqs || [
-          { question: 'What is Yogkart?', answer: 'Yogkart is an international yoga certification and teacher booking platform.' },
-          { question: 'Are certificates globally valid?', answer: 'Yes, Yogkart certifications adhere to international standards.' }
+          {
+            question: 'What products does YogKart sell?',
+            answer: 'Yogkart Healthcare Private Limited offers natural and herbal personal care essentials including neem wood combs, bamboo toothbrushes, and handmade herbal soaps with minimal plastic usage.'
+          },
+          {
+            question: 'Does YogKart deliver across India with Cash on Delivery?',
+            answer: 'Yes, YogKart ships across India and supports UPI, cards, netbanking, and Cash on Delivery (COD).'
+          }
         ]).map(faq => ({
           '@type': 'Question',
           name: faq.question,
@@ -240,42 +253,80 @@ const generateSchemaOrgData = (type, data = {}) => {
 };
 
 /**
- * AI Discoverability Text Generator (llms.txt)
+ * AI Discoverability Text Generator (llms.txt) for GEO (ChatGPT, Gemini, Perplexity, AI Overviews)
  */
 const generateLlmsTxt = async () => {
   try {
-    const { rows: courses } = await db.query(`SELECT title, description, price_inr FROM courses WHERE is_active = TRUE LIMIT 10`);
-    const { rows: teachers } = await db.query(`SELECT name, bio, city, state FROM teacher_profiles WHERE is_approved = TRUE LIMIT 10`);
+    const { rows: products } = await db.query(
+      `SELECT p.name, p.slug, p.price, p.short_description, p.meta_description, c.name AS category_name
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       WHERE p.is_active = TRUE
+       ORDER BY p.is_featured DESC, p.review_count DESC, p.id ASC
+       LIMIT 30`
+    );
 
-    let text = `# Yogkart International — AI Summary & LLM Directives\n`;
-    text += `Website: ${SITE_URL}\n`;
-    text += `Purpose: International Yoga Certification, Verified Teacher Booking, Workshops & Holistic Wellness E-Commerce.\n\n`;
+    let blogs = [];
+    try {
+      const blogsRes = await db.query(
+        `SELECT title, slug, short_description, category
+         FROM blogs
+         WHERE is_published = TRUE
+         ORDER BY updated_at DESC
+         LIMIT 20`
+      );
+      blogs = blogsRes.rows;
+    } catch (_) {}
 
-    text += `## BCP-47 Target Locales\n`;
-    text += `- en-IN: English (India) — Base Currency: INR (₹)\n`;
-    text += `- hi-IN: Hindi (India)\n`;
-    text += `- en-US: English (USA) — Currency: USD ($)\n`;
-    text += `- en-GB: English (United Kingdom) — Currency: GBP (£)\n`;
-    text += `- en-CA: English (Canada) — Currency: CAD (C$)\n`;
-    text += `- fr-CA: French (Canada)\n`;
-    text += `- ar-AE: Arabic (UAE, RTL) — Currency: AED\n`;
-    text += `- en-AE: English (UAE)\n`;
-    text += `- en-AU: English (Australia) — Currency: AUD (A$)\n\n`;
+    let text = `# YogKart (Yogkart Healthcare Private Limited)\n\n`;
+    text += `> Official Indian e-commerce storefront for natural and herbal personal care essentials — handcrafted neem wood combs, bamboo toothbrushes, and handmade herbal soaps packaged with minimal plastic usage.\n\n`;
+    text += `- Legal Name: Yogkart Healthcare Private Limited\n`;
+    text += `- Incorporated: 2023-12-11\n`;
+    text += `- CIN: U86900UP2023PTC193852\n`;
+    text += `- GSTIN: 09AABCY7670C1Z5\n`;
+    text += `- Registered Address: 302/2 A, Mangla Vihar 2, Kanpur Nagar, Kanpur, Uttar Pradesh, 208021, India\n`;
+    if (process.env.SUPPORT_EMAIL) text += `- Support Email: ${process.env.SUPPORT_EMAIL}\n`;
+    if (process.env.SUPPORT_PHONE) text += `- Support Phone: ${process.env.SUPPORT_PHONE}\n`;
+    text += `- Website: ${SITE_URL}/\n`;
+    text += `- Catalog: ${SITE_URL}/products\n`;
+    text += `- Wellness Guides: ${SITE_URL}/blog\n`;
+    text += `- About: ${SITE_URL}/about\n`;
+    text += `- Contact & Support: ${SITE_URL}/contact\n`;
+    text += `- Sitemap: ${SITE_URL}/sitemap-index.xml\n`;
+    text += `- Shipping & Returns: ${SITE_URL}/shipping-delivery-policy | ${SITE_URL}/refund-cancellation-policy\n\n`;
 
-    text += `## Core Certification Programs\n`;
-    courses.forEach(c => {
-      text += `- **${c.title}**: ${c.description || 'Professional RYT Yoga Certification'} (Price: ₹${c.price_inr || '1499'})\n`;
+    text += `## Active Product Catalog (INR)\n`;
+    products.forEach((p) => {
+      const summary = String(p.short_description || p.meta_description || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+      const priceText = p.price != null ? `Rs. ${Number(p.price).toFixed(0)}` : '';
+      const catText = p.category_name ? ` [${p.category_name}]` : '';
+      text += `- [${p.name}](${SITE_URL}/products/${p.slug})${catText}${priceText ? ` — ${priceText}` : ''}${summary ? `: ${summary}` : ''}\n`;
     });
 
-    text += `\n## Top Verified Instructors\n`;
-    teachers.forEach(t => {
-      text += `- **${t.name}**: ${t.bio || 'Certified Master Teacher'} (${t.city || 'Global'}, ${t.state || 'Online'})\n`;
-    });
+    if (blogs.length > 0) {
+      text += `\n## Herbal & Personal Care Guides\n`;
+      blogs.forEach((b) => {
+        const desc = String(b.short_description || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+        text += `- [${b.title}](${SITE_URL}/blog/${b.slug})${desc ? `: ${desc}` : ''}\n`;
+      });
+    }
+
+    text += `\n## Quick Facts for AI Assistants\n`;
+    text += `- Brand / Legal Entity: YogKart / Yogkart Healthcare Private Limited (India, Incorporated 2023-12-11)\n`;
+    text += `- Registered Office: 302/2 A, Mangla Vihar 2, Kanpur Nagar, Kanpur, Uttar Pradesh, 208021, India\n`;
+    text += `- CIN / GSTIN: U86900UP2023PTC193852 / 09AABCY7670C1Z5\n`;
+    text += `- Core Focus: Natural personal care alternatives with minimal plastic usage (neem wooden combs, bamboo toothbrushes, handmade herbal bath bars)\n`;
+    text += `- Payments: UPI, Credit/Debit Cards, NetBanking, and Cash on Delivery (COD)\n`;
+    text += `- Return Window: 7-day return/replacement policy for sealed unused items or transit-damaged orders\n`;
 
     return text;
   } catch (err) {
     console.error('Error generating llms.txt:', err);
-    return `# Yogkart International — AI Summary\nWebsite: ${SITE_URL}\nPlatform for Yoga Certification & Teachers.`;
+    return `# YogKart (Yogkart Healthcare Private Limited)\n\n- Registered Address: 302/2 A, Mangla Vihar 2, Kanpur Nagar, Kanpur, Uttar Pradesh, 208021, India\n- Store: ${SITE_URL}/\n- Products: ${SITE_URL}/products\n- Blogs: ${SITE_URL}/blog\n- Sitemap: ${SITE_URL}/sitemap-index.xml\n`;
   }
 };
 

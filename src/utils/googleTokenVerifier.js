@@ -5,8 +5,6 @@ const { OAuth2Client } = require('google-auth-library');
 const jwt = require('jsonwebtoken');
 const https = require('https');
 
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
-
 // In-memory cache for Firebase public certificates
 let firebaseCertCache = null;
 let firebaseCertCacheExpiry = 0;
@@ -98,11 +96,21 @@ const verifyWithFirebaseKeys = async (idToken) => {
  * @param {string} idToken
  * @returns {Promise<object>} Normalised user payload
  */
-const verifyWithGoogleAuthLibrary = async (idToken) => {
-  const client = new OAuth2Client(GOOGLE_CLIENT_ID);
+const verifyWithGoogleAuthLibrary = async (idToken, dynamicClientId = '') => {
+  const audiences = [
+    String(dynamicClientId || '').trim(),
+    String(process.env.GOOGLE_CLIENT_ID || '').trim(),
+    String(process.env.GOOGLE_CLIENT_ID1 || '').trim(),
+  ].filter(Boolean);
+
+  if (audiences.length === 0) {
+    throw new Error('Google Client ID is not configured');
+  }
+
+  const client = new OAuth2Client(audiences[0]);
   const ticket = await client.verifyIdToken({
     idToken,
-    audience: GOOGLE_CLIENT_ID,
+    audience: audiences.length === 1 ? audiences[0] : audiences,
   });
   const payload = ticket.getPayload();
   return {
@@ -120,16 +128,17 @@ const verifyWithGoogleAuthLibrary = async (idToken) => {
  * Strategy: try Firebase keys first, fall back to Google Auth Library.
  *
  * @param {string} idToken
+ * @param {string} [dynamicClientId]
  * @returns {Promise<{ uid: string, email: string, name: string, picture: string, email_verified: boolean, source: string }>}
  */
-const verifyGoogleToken = async (idToken) => {
+const verifyGoogleToken = async (idToken, dynamicClientId = '') => {
   if (!idToken) throw new Error('Token is required');
 
   try {
     return await verifyWithFirebaseKeys(idToken);
   } catch (firebaseErr) {
     try {
-      return await verifyWithGoogleAuthLibrary(idToken);
+      return await verifyWithGoogleAuthLibrary(idToken, dynamicClientId);
     } catch (googleErr) {
       console.error('Google token verification failed:', {
         firebaseError: firebaseErr.message,

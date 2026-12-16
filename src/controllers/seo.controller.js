@@ -6,8 +6,43 @@ const escapeXml = (value) => String(value || '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
+const sendXml = (res, xml) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=1800');
+  return res.status(200).send(xml);
+};
+
 /**
- * Master Sitemap XML for Yogkart E-Commerce
+ * Top-level Sitemap Index XML (<sitemapindex>)
+ */
+const masterSitemapIndex = async (_req, res) => {
+  const now = new Date().toISOString();
+  const childSitemaps = [
+    `${SITE_URL}/sitemap.xml`,
+    `${SITE_URL}/sitemap-blogs.xml`,
+    `${SITE_URL}/image-sitemap.xml`
+  ];
+
+  const entries = childSitemaps
+    .map(
+      (loc) => `
+  <sitemap>
+    <loc>${escapeXml(loc)}</loc>
+    <lastmod>${now}</lastmod>
+  </sitemap>`
+    )
+    .join('');
+
+  return sendXml(
+    res,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries}
+</sitemapindex>`
+  );
+};
+
+/**
+ * Storefront URL Sitemap XML (/sitemap.xml) for Yogkart E-Commerce
  */
 const sitemapIndex = async (_req, res) => {
   try {
@@ -32,6 +67,9 @@ const sitemapIndex = async (_req, res) => {
     const corePages = [
       { path: '', priority: '1.0', changefreq: 'daily' },
       { path: '/products', priority: '0.9', changefreq: 'daily' },
+      { path: '/category/neem-wood-combs', priority: '0.9', changefreq: 'weekly' },
+      { path: '/category/bamboo-toothbrushes', priority: '0.9', changefreq: 'weekly' },
+      { path: '/category/handmade-herbal-soaps', priority: '0.9', changefreq: 'weekly' },
       { path: '/shop-by-concern', priority: '0.8', changefreq: 'weekly' },
       { path: '/about', priority: '0.6', changefreq: 'monthly' },
       { path: '/contact', priority: '0.6', changefreq: 'monthly' },
@@ -58,23 +96,7 @@ const sitemapIndex = async (_req, res) => {
   </url>`;
     }
 
-    // 2. High-Intent Categories
-    const keyCategories = [
-      'hair-care', 'body-care', 'skin-care', 'oral-teeth-care', 'eye-care',
-      'eco-collection', 'neem-wood-products', 'wooden-combs', 'home-healthcare-essentials',
-      'pain-relief-support', 'fitness-wellness', 'wellness-sleep', 'beauty-tools', 'herbal-natural',
-      'spiritual-meditation-accessories'
-    ];
-    for (const cat of keyCategories) {
-      urlsXml += `
-  <url>
-    <loc>${SITE_URL}/products?category=${cat}</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>`;
-    }
-
-    // 3. Active Products with Images
+    // 2. Active Products with Images (canonical storefront route: /products/<slug>)
     for (const p of products) {
       const lastMod = p.updated_at || p.created_at || new Date();
       let imageXml = '';
@@ -89,7 +111,7 @@ const sitemapIndex = async (_req, res) => {
       }
       urlsXml += `
   <url>
-    <loc>${SITE_URL}/p/${escapeXml(p.slug)}</loc>
+    <loc>${SITE_URL}/products/${escapeXml(p.slug)}</loc>
     <lastmod>${new Date(lastMod).toISOString()}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>${imageXml}
@@ -126,7 +148,8 @@ const sitemapIndex = async (_req, res) => {
       }
     }
 
-    res.type('application/xml').send(
+    return sendXml(
+      res,
       `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
@@ -166,7 +189,8 @@ const blogsSitemap = async (_req, res) => {
   </url>`;
     });
 
-    res.type('application/xml').send(
+    return sendXml(
+      res,
       `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urlsXml}
@@ -196,7 +220,7 @@ const imageSitemap = async (_req, res) => {
 
     let imagesXml = '';
     for (const p of products) {
-      const loc = `${SITE_URL}/p/${p.slug}`;
+      const loc = `${SITE_URL}/products/${escapeXml(p.slug)}`;
       const img = p.thumbnail || (p.images && p.images[0]) || '';
       if (img) {
         const fullImgUrl = img.startsWith('http') ? img : `https://images.yogkart.com/${img.replace(/^\//, '')}`;
@@ -211,7 +235,8 @@ const imageSitemap = async (_req, res) => {
       }
     }
 
-    res.type('application/xml').send(
+    return sendXml(
+      res,
       `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
@@ -229,7 +254,8 @@ ${imagesXml}
  */
 const videoSitemap = async (_req, res) => {
   try {
-    res.type('application/xml').send(
+    return sendXml(
+      res,
       `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
@@ -258,7 +284,7 @@ const robots = async (_req, res) => {
       }
     });
 
-    res.type('text/plain').send(`User-agent: *
+    res.type('text/plain; charset=utf-8').send(`User-agent: *
 Allow: /
 Disallow: /admin/
 Disallow: /auth/
@@ -266,17 +292,13 @@ Disallow: /profile/
 Disallow: /orders/
 Disallow: /cart/
 Disallow: /checkout/
-Disallow: /api/private/
+Disallow: /api/
 
 ${crawlerRules}Sitemap: ${SITE_URL}/sitemap-index.xml
-Sitemap: ${SITE_URL}/sitemap.xml
-Sitemap: ${SITE_URL}/sitemap-blogs.xml
-Sitemap: ${SITE_URL}/image-sitemap.xml
-Sitemap: ${SITE_URL}/video-sitemap.xml
 `);
   } catch (err) {
     console.error('robots error:', err);
-    res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /admin/\nSitemap: ${SITE_URL}/sitemap-index.xml\nSitemap: ${SITE_URL}/sitemap-blogs.xml`);
+    res.type('text/plain; charset=utf-8').send(`User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /auth/\nDisallow: /profile/\nDisallow: /orders/\nDisallow: /cart/\nDisallow: /checkout/\nDisallow: /api/\nSitemap: ${SITE_URL}/sitemap-index.xml\n`);
   }
 };
 
@@ -334,18 +356,21 @@ const getPageSeo = async (req, res) => {
       console.warn('seo_meta_tags table query warning:', dbErr.message);
     }
 
+    const normalizedPath = path === '/' ? '' : (String(path).startsWith('/') ? path : `/${path}`);
+    const defaultCanonicalUrl = `${SITE_URL}${normalizedPath}`;
+
     if (!meta) {
       meta = {
         page_path: path,
         country_code: localeObj.country_code,
         language_code: localeObj.language_code,
-        seo_title: `Yogkart — Certification & Yoga Teachers (${localeObj.name})`,
-        meta_description: `Book accredited yoga teachers and explore certification courses in ${localeObj.name}.`,
-        meta_keywords: ['yoga', 'teacher training', 'meditation', localeObj.name],
-        canonical_url: `${SITE_URL}/${localeObj.code}${path === '/' ? '' : path}`,
-        og_title: `Yogkart ${localeObj.name}`,
-        og_description: `Yoga certification and instructor booking`,
-        og_image: `${SITE_URL}/assets/images/og-default.jpg`,
+        seo_title: 'YogKart | Natural & Herbal Personal Care Store',
+        meta_description: 'Buy authentic neem wood combs, bamboo toothbrushes, and handmade herbal personal care essentials from Yogkart Healthcare.',
+        meta_keywords: ['herbal personal care', 'neem wooden comb', 'natural soap', 'yogkart'],
+        canonical_url: defaultCanonicalUrl,
+        og_title: 'YogKart | Natural & Herbal Personal Care Store',
+        og_description: 'Natural, zero-plastic herbal personal care products from Yogkart Healthcare.',
+        og_image: `${SITE_URL}/assets/images/logo-full.png`,
         twitter_card: 'summary_large_image',
         robots: 'index, follow',
         schema_type: 'WebPage',
@@ -373,7 +398,7 @@ const getPageSeo = async (req, res) => {
           seoTitle: meta.seo_title,
           metaDescription: meta.meta_description,
           metaKeywords: meta.meta_keywords || [],
-          canonicalUrl: meta.canonical_url || `${SITE_URL}/${localeObj.code}${path === '/' ? '' : path}`,
+          canonicalUrl: meta.canonical_url || defaultCanonicalUrl,
           ogTitle: meta.og_title || meta.seo_title,
           ogDescription: meta.og_description || meta.meta_description,
           ogImage: meta.og_image || `${SITE_URL}/assets/images/og-default.jpg`,
@@ -404,12 +429,20 @@ const googleMerchantFeed = async (_req, res) => {
       ORDER BY p.id ASC
     `);
 
+    const badgeBrandSet = new Set(['hot', 'top', 'trending', 'new', 'sale', 'bestseller', 'featured']);
     const itemsXml = products.map(p => {
-      const img = p.thumbnail || (p.images && p.images[0]) || '';
-      const desc = escapeXml((p.short_description || p.description || p.name).slice(0, 500));
-      const title = escapeXml(p.name);
+      const rawImg = p.thumbnail || (Array.isArray(p.images) && p.images[0]) || '';
+      const img = rawImg
+        ? (String(rawImg).startsWith('http') ? rawImg : `https://api.yogkart.com/${String(rawImg).replace(/^\/+/, '')}`)
+        : `${SITE_URL}/assets/images/logo-full.png`;
+      const desc = escapeXml((p.short_description || p.description || p.name).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500));
+      const title = escapeXml(String(p.name || '').slice(0, 150));
       const link = escapeXml(`https://yogkart.com/products/${p.slug}`);
-      const priceStr = `${Number(p.price).toFixed(2)} INR`;
+      const priceNum = Number(p.price || 0);
+      const priceStr = `${priceNum.toFixed(2)} INR`;
+      const shippingStr = priceNum >= 499 ? '0.00 INR' : '49.00 INR';
+      const rawBrand = String(p.brand || '').trim();
+      const safeBrand = !rawBrand || badgeBrandSet.has(rawBrand.toLowerCase()) ? 'YogKart' : rawBrand;
       return `    <item>
       <g:id>${p.id}</g:id>
       <g:title>${title}</g:title>
@@ -418,8 +451,13 @@ const googleMerchantFeed = async (_req, res) => {
       <g:image_link>${escapeXml(img)}</g:image_link>
       <g:availability>in_stock</g:availability>
       <g:price>${priceStr}</g:price>
-      <g:brand>YogKart</g:brand>
+      <g:brand>${escapeXml(safeBrand)}</g:brand>
       <g:condition>new</g:condition>
+      <g:identifier_exists>no</g:identifier_exists>
+      <g:shipping>
+        <g:country>IN</g:country>
+        <g:price>${shippingStr}</g:price>
+      </g:shipping>
       ${p.category_name ? `<g:product_type>${escapeXml(p.category_name)}</g:product_type>` : ''}
     </item>`;
     }).join('\n');
@@ -427,14 +465,14 @@ const googleMerchantFeed = async (_req, res) => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">
   <channel>
-    <title>YogKart Natural &amp; Herbal Store</title>
+    <title>YogKart (Yogkart Healthcare Private Limited) — Natural &amp; Herbal Store</title>
     <link>https://yogkart.com</link>
-    <description>Authentic natural personal care, neem wood combs, herbal soaps &amp; eco-friendly essentials</description>
+    <description>Yogkart Healthcare Private Limited (302/2 A, Mangla Vihar 2, Kanpur Nagar, Kanpur, Uttar Pradesh, 208021, India) — Natural neem wood combs, bamboo toothbrushes &amp; handmade herbal soaps</description>
 ${itemsXml}
   </channel>
 </rss>`;
 
-    res.set('Content-Type', 'application/xml');
+    res.set('Content-Type', 'application/xml; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=3600');
     return res.status(200).send(xml);
   } catch (err) {
@@ -444,6 +482,7 @@ ${itemsXml}
 };
 
 module.exports = {
+  masterSitemapIndex,
   sitemapIndex,
   localeSitemap,
   blogsSitemap,

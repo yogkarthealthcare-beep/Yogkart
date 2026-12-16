@@ -2,10 +2,11 @@ const { query }  = require('../config/database');
 const { success, badRequest, error, notFound } = require('../utils/response');
 const { ensureDatabaseSchema } = require('../services/schema.service');
 
-const toNullableCoord = (val) => {
+const toNullableCoord = (val, min, max) => {
   if (val === undefined || val === null || val === '') return null;
   const num = Number(val);
-  return Number.isFinite(num) ? num : null;
+  if (!Number.isFinite(num) || num < min || num > max) return null;
+  return num;
 };
 
 // ── GET /api/addresses ────────────────────────────────────────────────────────
@@ -54,8 +55,8 @@ const addAddress = async (req, res) => {
         state,
         pincode,
         is_default,
-        toNullableCoord(latitude),
-        toNullableCoord(longitude)
+        toNullableCoord(latitude, -90, 90),
+        toNullableCoord(longitude, -180, 180)
       ]
     );
 
@@ -99,8 +100,8 @@ const updateAddress = async (req, res) => {
         state,
         pincode,
         is_default ?? false,
-        toNullableCoord(latitude),
-        toNullableCoord(longitude),
+        toNullableCoord(latitude, -90, 90),
+        toNullableCoord(longitude, -180, 180),
         id,
         req.user.id
       ]

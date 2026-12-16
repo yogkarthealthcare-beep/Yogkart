@@ -1,6 +1,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { success, badRequest, error } = require('../utils/response');
+const { getActiveGoogleMapsConfig } = require('../controllers/googleMapsKey.controller');
 
 const router = express.Router();
 
@@ -41,6 +42,46 @@ const NOMINATIM_HEADERS = {
   'User-Agent': 'YogKartCheckoutMapPicker/1.0 (https://yogkart.com)'
 };
 
+// Removed env-only helpers in favor of dynamic DB/env lookup via getActiveGoogleMapsConfig()
+
+function parseGoogleAddressResult(result, fallbackLat, fallbackLon) {
+  const comps = Array.isArray(result?.address_components) ? result.address_components : [];
+  const getComp = (types, useShort = false) => {
+    for (const t of types) {
+      const found = comps.find(c => Array.isArray(c.types) && c.types.includes(t));
+      if (found) return useShort ? found.short_name : found.long_name;
+    }
+    return '';
+  };
+
+  const streetNumber = getComp(['street_number', 'premise', 'subpremise']);
+  const route = getComp(['route', 'neighborhood']);
+  const roadParts = [streetNumber, route].filter(Boolean);
+
+  const sub2 = getComp(['sublocality_level_2', 'sublocality_level_3']);
+  const sub1 = getComp(['sublocality_level_1', 'sublocality']);
+  const localityParts = [...new Set([sub2, sub1].filter(Boolean))];
+
+  const city = getComp(['locality', 'administrative_area_level_3', 'administrative_area_level_2']);
+  const state = getComp(['administrative_area_level_1']);
+  const pincode = getComp(['postal_code']).replace(/\D/g, '').slice(0, 6);
+
+  const lat = Number(result?.geometry?.location?.lat ?? fallbackLat);
+  const lon = Number(result?.geometry?.location?.lng ?? fallbackLon);
+
+  return {
+    latitude: Number.isFinite(lat) ? lat : Number(fallbackLat),
+    longitude: Number.isFinite(lon) ? lon : Number(fallbackLon),
+    line1: roadParts.join(', '),
+    line2: localityParts.join(', '),
+    city,
+    state,
+    pincode,
+    displayName: result?.formatted_address || '',
+    provider: 'google'
+  };
+}
+
 function parseNominatimAddress(data, lat, lon) {
   const addr = data?.address || {};
   const roadParts = [
@@ -63,9 +104,41 @@ function parseNominatimAddress(data, lat, lon) {
     city: addr.city || addr.town || addr.village || addr.municipality || addr.state_district || addr.county || '',
     state: addr.state || '',
     pincode: (addr.postcode || '').replace(/\D/g, '').slice(0, 6),
-    displayName: data?.display_name || ''
+    displayName: data?.display_name || '',
+    provider: 'osm'
   };
 }
+
+async function enrichIndianPincode(parsed) {
+  if (parsed.pincode && parsed.pincode.length === 6 && (!parsed.city || !parsed.state)) {
+    try {
+      const pRes = await fetch(`https://api.postalpincode.in/pincode/${parsed.pincode}`);
+      if (pRes.ok) {
+        const pData = await pRes.json();
+        if (Array.isArray(pData) && pData[0]?.Status === 'Success' && pData[0].PostOffice?.length > 0) {
+          const po = pData[0].PostOffice[0];
+          if (!parsed.city && po.District) parsed.city = po.District;
+          if (!parsed.state && po.State) parsed.state = po.State;
+        }
+      }
+    } catch {
+      // Ignore postal API enrichment failure
+    }
+  }
+  return parsed;
+}
+
+// GET /api/geocode/config - Public map provider configuration
+router.get('/config', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const cfg = await getActiveGoogleMapsConfig();
+  return success(res, {
+    provider: cfg.provider,
+    apiKey: cfg.apiKey,
+    mapId: cfg.mapId,
+    googleMapsApiKey: cfg.apiKey
+  }, 'Geocode config loaded');
+});
 
 // GET /api/geocode/reverse?lat=...&lon=...
 router.get('/reverse', geocodeLimiter, async (req, res) => {
@@ -77,38 +150,49 @@ router.get('/reverse', geocodeLimiter, async (req, res) => {
       return badRequest(res, 'Valid lat and lon query parameters are required');
     }
 
-    const cacheKey = `${lat.toFixed(5)},${lon.toFixed(5)}`;
+    const cfg = await getActiveGoogleMapsConfig();
+    const googleKey = cfg.serverKey || '';
+    const cacheKey = `${googleKey ? 'g:' + googleKey.slice(-6) : 'o'}:${lat.toFixed(5)},${lon.toFixed(5)}`;
     const cached = getCached(reverseCache, cacheKey);
     if (cached) {
       return success(res, cached, 'Reverse geocoded (cached)');
     }
 
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&accept-language=en`;
-    const response = await fetch(url, { headers: NOMINATIM_HEADERS });
-    if (!response.ok) {
-      return error(res, `Geocoding service returned HTTP ${response.status}`, 502);
-    }
+    let parsed = null;
 
-    const data = await response.json();
-    const parsed = parseNominatimAddress(data, lat, lon);
-
-    // Optional Indian Postal PIN enrichment
-    if (parsed.pincode && parsed.pincode.length === 6) {
+    // 1. Primary: Google Geocoding API (when GOOGLE_MAPS_API_KEY is configured)
+    if (googleKey) {
       try {
-        const pRes = await fetch(`https://api.postalpincode.in/pincode/${parsed.pincode}`);
-        if (pRes.ok) {
-          const pData = await pRes.json();
-          if (Array.isArray(pData) && pData[0]?.Status === 'Success' && pData[0].PostOffice?.length > 0) {
-            const po = pData[0].PostOffice[0];
-            if (!parsed.city && po.District) parsed.city = po.District;
-            if (po.State) parsed.state = po.State;
+        const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lon}&language=en&key=${encodeURIComponent(googleKey)}`;
+        const gRes = await fetch(gUrl);
+        if (gRes.ok) {
+          const gData = await gRes.json();
+          if (gData.status === 'OK' && Array.isArray(gData.results) && gData.results.length > 0) {
+            // Prefer street/sublocality result over plus_code-only result if available
+            const preferred =
+              gData.results.find(r => !r.types?.includes('plus_code')) || gData.results[0];
+            parsed = parseGoogleAddressResult(preferred, lat, lon);
+          } else if (gData.status && gData.status !== 'ZERO_RESULTS') {
+            console.warn('Google reverse geocode warning:', gData.status, gData.error_message || '');
           }
         }
-      } catch {
-        // Ignore postal API enrichment failure
+      } catch (gErr) {
+        console.warn('Google reverse geocode failed, falling back to OSM:', gErr.message);
       }
     }
 
+    // 2. Fallback: OpenStreetMap Nominatim
+    if (!parsed) {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&accept-language=en`;
+      const response = await fetch(url, { headers: NOMINATIM_HEADERS });
+      if (!response.ok) {
+        return error(res, `Geocoding service returned HTTP ${response.status}`, 502);
+      }
+      const data = await response.json();
+      parsed = parseNominatimAddress(data, lat, lon);
+    }
+
+    await enrichIndianPincode(parsed);
     setCached(reverseCache, cacheKey, parsed);
     return success(res, parsed, 'Location resolved');
   } catch (err) {
@@ -125,25 +209,48 @@ router.get('/search', geocodeLimiter, async (req, res) => {
       return success(res, [], 'Query too short');
     }
 
-    const cacheKey = q.toLowerCase();
+    const cfg = await getActiveGoogleMapsConfig();
+    const googleKey = cfg.serverKey || '';
+    const cacheKey = `${googleKey ? 'g:' + googleKey.slice(-6) : 'o'}:${q.toLowerCase()}`;
     const cached = getCached(searchCache, cacheKey);
     if (cached) {
       return success(res, cached, 'Search results (cached)');
     }
 
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&addressdetails=1&limit=6&countrycodes=in&accept-language=en`;
-    const response = await fetch(url, { headers: NOMINATIM_HEADERS });
     let mapped = [];
 
-    if (response.ok) {
-      const items = await response.json();
-      mapped = (Array.isArray(items) ? items : []).map(item => ({
-        ...parseNominatimAddress(item, item.lat, item.lon),
-        displayName: item.display_name || ''
-      }));
+    // 1. Primary: Google Places Text Search / Geocoding API
+    if (googleKey) {
+      try {
+        const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&components=country:IN&language=en&key=${encodeURIComponent(googleKey)}`;
+        const gRes = await fetch(gUrl);
+        if (gRes.ok) {
+          const gData = await gRes.json();
+          if (gData.status === 'OK' && Array.isArray(gData.results)) {
+            mapped = gData.results.slice(0, 6).map(r => parseGoogleAddressResult(r));
+          } else if (gData.status && gData.status !== 'ZERO_RESULTS') {
+            console.warn('Google geocode search warning:', gData.status, gData.error_message || '');
+          }
+        }
+      } catch (gErr) {
+        console.warn('Google geocode search failed, falling back to OSM:', gErr.message);
+      }
     }
 
-    // Fallback to Photon (Komoot OSM) when Nominatim returns no matches for Indian colonies
+    // 2. Fallback: OpenStreetMap Nominatim
+    if (mapped.length === 0) {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&addressdetails=1&limit=6&countrycodes=in&accept-language=en`;
+      const response = await fetch(url, { headers: NOMINATIM_HEADERS });
+      if (response.ok) {
+        const items = await response.json();
+        mapped = (Array.isArray(items) ? items : []).map(item => ({
+          ...parseNominatimAddress(item, item.lat, item.lon),
+          displayName: item.display_name || ''
+        }));
+      }
+    }
+
+    // 3. Fallback: Photon (Komoot OSM)
     if (mapped.length === 0) {
       try {
         const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en`;
@@ -169,7 +276,8 @@ router.get('/search', geocodeLimiter, async (req, res) => {
                 city: p.city || p.county || '',
                 state: p.state || '',
                 pincode: String(p.postcode || '').replace(/\D/g, '').slice(0, 6),
-                displayName
+                displayName,
+                provider: 'osm'
               };
             });
         }

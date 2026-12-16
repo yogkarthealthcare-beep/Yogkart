@@ -25,6 +25,9 @@ const {
 } = require('../utils/jwt');
 const { generateOtp, saveOtp, verifyOtp } = require('../utils/otp.store');
 const { sendEmail }  = require('../utils/email.service');
+const oauthSettings  = require('../services/oauthSettings.service');
+const { verifyGoogleToken } = require('../utils/googleTokenVerifier');
+const { ensureDatabaseSchema } = require('../services/schema.service');
 const { success, created, error, unauthorized, badRequest, notFound } = require('../utils/response');
 
 const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS) || 12;
@@ -423,20 +426,366 @@ const fetchLinkedInProfile = async (accessToken) => {
   return { id: u.sub, email: u.email, name: u.name || `${u.given_name || ''} ${u.family_name || ''}`.trim(), avatar: u.picture || null };
 };
 
-const socialLogin = async (req, res) => {
-  try {
-    const { uid, email: bodyEmail, name: bodyName, photoUrl, accessToken: firebaseToken, code } = req.body;
-    const provider = req.params.provider;
-    let email = bodyEmail, name = bodyName, avatar = photoUrl, socialUid = uid, accessToken = firebaseToken;
+const exchangeGoogleCode = async (code, redirectUri, cfg) => {
+  if (!cfg.clientId || !cfg.clientSecret) {
+    const err = new Error('Google OAuth Client ID and Client Secret are not configured in Admin.');
+    err.status = 400;
+    err.code = 'GOOGLE_MISCONFIGURED';
+    throw err;
+  }
+  const effectiveRedirect = oauthSettings.validateOAuthUrl(
+    redirectUri || cfg.callbackUrl,
+    'Callback URL'
+  );
+  if (!effectiveRedirect) {
+    const err = new Error('Google Callback URL is not configured.');
+    err.status = 400;
+    err.code = 'MISSING_CALLBACK_URL';
+    throw err;
+  }
+  if (cfg.callbackUrl && effectiveRedirect !== cfg.callbackUrl) {
+    const err = new Error('Redirect URI mismatch with configured Google Callback URL.');
+    err.status = 400;
+    err.code = 'REDIRECT_URI_MISMATCH';
+    throw err;
+  }
 
-    if (provider === 'linkedin' && (code || accessToken)) {
-      if (!accessToken) accessToken = await exchangeLinkedInCode(code);
-      const li = await fetchLinkedInProfile(accessToken);
-      if (!li?.email || !li?.name) return badRequest(res, 'LinkedIn se email/name nahi mila');
-      email = li.email; name = li.name; avatar = avatar || li.avatar; socialUid = socialUid || li.id || `li_${Date.now()}`;
+  const body = new URLSearchParams({
+    code,
+    client_id: cfg.clientId,
+    client_secret: cfg.clientSecret,
+    redirect_uri: effectiveRedirect,
+    grant_type: 'authorization_code',
+  }).toString();
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const tokenJson = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || (!tokenJson.id_token && !tokenJson.access_token)) {
+    const err = new Error(tokenJson.error_description || tokenJson.error || 'Failed to exchange Google auth code.');
+    err.status = 401;
+    err.code = 'GOOGLE_CODE_EXCHANGE_FAILED';
+    throw err;
+  }
+
+  if (tokenJson.id_token) {
+    return verifyGoogleToken(tokenJson.id_token, cfg.clientId);
+  }
+
+  const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+  });
+  const info = await infoRes.json().catch(() => ({}));
+  if (!infoRes.ok || !info.sub || !info.email) {
+    const err = new Error('Failed to fetch verified Google user profile.');
+    err.status = 401;
+    err.code = 'GOOGLE_USERINFO_FAILED';
+    throw err;
+  }
+  return {
+    uid: info.sub,
+    email: info.email,
+    name: info.name,
+    picture: info.picture,
+    email_verified: Boolean(info.email_verified),
+  };
+};
+
+const verifyGoogleAccessToken = async (accessToken, cfg) => {
+  const tokenInfoRes = await fetch(
+    `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`
+  );
+  const tokenInfo = await tokenInfoRes.json().catch(() => ({}));
+  if (!tokenInfoRes.ok || tokenInfo.error) {
+    const err = new Error('Invalid or expired Google access token.');
+    err.status = 401;
+    err.code = 'INVALID_GOOGLE_TOKEN';
+    throw err;
+  }
+  const aud = tokenInfo.aud || tokenInfo.azp;
+  if (cfg.clientId && aud && aud !== cfg.clientId) {
+    const err = new Error('Google access token audience mismatch.');
+    err.status = 401;
+    err.code = 'GOOGLE_AUDIENCE_MISMATCH';
+    throw err;
+  }
+
+  const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const info = await infoRes.json().catch(() => ({}));
+  if (!infoRes.ok || !info.sub || !info.email) {
+    const err = new Error('Failed to retrieve Google profile from access token.');
+    err.status = 401;
+    err.code = 'GOOGLE_USERINFO_FAILED';
+    throw err;
+  }
+  return {
+    uid: info.sub,
+    email: info.email,
+    name: info.name,
+    picture: info.picture,
+    email_verified: info.email_verified !== false,
+  };
+};
+
+const verifyFacebookCredentials = async ({ code, accessToken, idToken, redirectUri }, cfg) => {
+  let fbAccessToken = String(accessToken || '').trim();
+
+  if (code) {
+    if (!cfg.clientId || !cfg.clientSecret) {
+      const err = new Error('Facebook App ID and App Secret are not configured in Admin.');
+      err.status = 400;
+      err.code = 'FACEBOOK_MISCONFIGURED';
+      throw err;
+    }
+    const effectiveRedirect = oauthSettings.validateOAuthUrl(
+      redirectUri || cfg.callbackUrl,
+      'Callback URL'
+    );
+    if (!effectiveRedirect) {
+      const err = new Error('Facebook Callback URL is not configured.');
+      err.status = 400;
+      err.code = 'MISSING_CALLBACK_URL';
+      throw err;
+    }
+    if (cfg.callbackUrl && effectiveRedirect !== cfg.callbackUrl) {
+      const err = new Error('Redirect URI mismatch with configured Facebook Callback URL.');
+      err.status = 400;
+      err.code = 'REDIRECT_URI_MISMATCH';
+      throw err;
     }
 
-    if (!email || !name || !socialUid) return badRequest(res, 'name, email aur uid required hain');
+    const tokenUrl =
+      `https://graph.facebook.com/v19.0/oauth/access_token` +
+      `?client_id=${encodeURIComponent(cfg.clientId)}` +
+      `&redirect_uri=${encodeURIComponent(effectiveRedirect)}` +
+      `&client_secret=${encodeURIComponent(cfg.clientSecret)}` +
+      `&code=${encodeURIComponent(code)}`;
+
+    const tokenRes = await fetch(tokenUrl);
+    const tokenJson = await tokenRes.json().catch(() => ({}));
+    if (!tokenRes.ok || !tokenJson.access_token) {
+      const err = new Error(tokenJson?.error?.message || 'Failed to exchange Facebook authorization code.');
+      err.status = 401;
+      err.code = 'FACEBOOK_CODE_EXCHANGE_FAILED';
+      throw err;
+    }
+    fbAccessToken = tokenJson.access_token;
+  }
+
+  if (fbAccessToken) {
+    // Verify token via Graph /debug_token when App ID & App Secret are configured
+    if (cfg.clientId && cfg.clientSecret) {
+      const appToken = `${cfg.clientId}|${cfg.clientSecret}`;
+      const debugUrl =
+        `https://graph.facebook.com/debug_token` +
+        `?input_token=${encodeURIComponent(fbAccessToken)}` +
+        `&access_token=${encodeURIComponent(appToken)}`;
+      const debugRes = await fetch(debugUrl);
+      const debugJson = await debugRes.json().catch(() => ({}));
+      const meta = debugJson?.data;
+      if (!debugRes.ok || !meta?.is_valid) {
+        const err = new Error(meta?.error?.message || 'Facebook access token is invalid or expired.');
+        err.status = 401;
+        err.code = 'INVALID_FACEBOOK_TOKEN';
+        throw err;
+      }
+      if (String(meta.app_id) !== String(cfg.clientId)) {
+        const err = new Error('Facebook token belongs to a different App ID.');
+        err.status = 401;
+        err.code = 'FACEBOOK_APP_MISMATCH';
+        throw err;
+      }
+    }
+
+    const meUrl =
+      `https://graph.facebook.com/v19.0/me` +
+      `?fields=id,name,email,picture.type(large)` +
+      `&access_token=${encodeURIComponent(fbAccessToken)}`;
+    const meRes = await fetch(meUrl);
+    const meJson = await meRes.json().catch(() => ({}));
+    if (!meRes.ok || !meJson.id) {
+      const err = new Error(meJson?.error?.message || 'Failed to fetch verified Facebook profile.');
+      err.status = 401;
+      err.code = 'FACEBOOK_PROFILE_FAILED';
+      throw err;
+    }
+    if (!meJson.email) {
+      const err = new Error(
+        'Facebook account did not share an email address. Please grant email permission or login using email/Google.'
+      );
+      err.status = 400;
+      err.code = 'FACEBOOK_EMAIL_MISSING';
+      throw err;
+    }
+    return {
+      uid: String(meJson.id),
+      email: meJson.email,
+      name: meJson.name || meJson.email.split('@')[0],
+      avatar: meJson.picture?.data?.url || null,
+    };
+  }
+
+  // Fallback for Firebase Facebook popup ID token (verified cryptographically via Firebase certs)
+  if (idToken) {
+    const verified = await verifyGoogleToken(idToken, cfg.clientId);
+    if (!verified?.email) {
+      const err = new Error('Could not verify email from Facebook login token.');
+      err.status = 400;
+      err.code = 'FACEBOOK_EMAIL_MISSING';
+      throw err;
+    }
+    return {
+      uid: verified.uid,
+      email: verified.email,
+      name: verified.name || verified.email.split('@')[0],
+      avatar: verified.picture || null,
+    };
+  }
+
+  const err = new Error('Valid Facebook code or access token is required.');
+  err.status = 400;
+  err.code = 'FACEBOOK_TOKEN_MISSING';
+  throw err;
+};
+
+const getSocialConfig = async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    const config = await oauthSettings.getPublicSocialConfig();
+    return success(res, config, 'Social auth configuration loaded');
+  } catch (err) {
+    console.error('getSocialConfig error:', err.message);
+    return error(res, 'Failed to load social auth configuration', 500);
+  }
+};
+
+const oauthRedirectCallback = async (req, res) => {
+  const provider = String(req.params.provider || '').toLowerCase();
+  const frontendBase = String(process.env.FRONTEND_URL || 'https://yogkart.com').replace(/\/$/, '');
+
+  let cfg = { fallbackUrl: '', callbackUrl: '' };
+  try {
+    cfg = await oauthSettings.getInternalProviderConfig(provider);
+  } catch {}
+
+  const errParam = req.query.error_description || req.query.error_message || req.query.error;
+  const code = String(req.query.code || '').trim();
+  const state = String(req.query.state || '').trim();
+
+  if (errParam || !code) {
+    const reason = String(errParam || `${provider} authentication failed or was cancelled.`);
+    if (cfg.fallbackUrl) {
+      const sep = cfg.fallbackUrl.includes('?') ? '&' : '?';
+      return res.redirect(`${cfg.fallbackUrl}${sep}social_error=${encodeURIComponent(reason)}&provider=${encodeURIComponent(provider)}`);
+    }
+    return res.redirect(`${frontendBase}/auth/login?social_error=${encodeURIComponent(reason)}&provider=${encodeURIComponent(provider)}`);
+  }
+
+  const target = new URL(`${frontendBase}/auth/callback`);
+  target.searchParams.set('provider', provider);
+  target.searchParams.set('code', code);
+  if (state) target.searchParams.set('state', state);
+  if (cfg.callbackUrl) target.searchParams.set('redirect_uri', cfg.callbackUrl);
+  return res.redirect(target.toString());
+};
+
+const socialLogin = async (req, res) => {
+  let providerFallbackUrl = '';
+  try {
+    await ensureDatabaseSchema();
+    const {
+      uid,
+      email: bodyEmail,
+      name: bodyName,
+      photoUrl,
+      idToken,
+      accessToken: rawAccessToken,
+      code,
+      redirectUri,
+    } = req.body;
+    const provider = String(req.params.provider || '').toLowerCase();
+
+    let email = '';
+    let name = '';
+    let avatar = photoUrl || null;
+    let socialUid = '';
+
+    if (provider === 'google') {
+      const cfg = await oauthSettings.getInternalProviderConfig('google');
+      providerFallbackUrl = cfg.fallbackUrl || '';
+      if (!cfg.isEnabled) {
+        return res.status(403).json({
+          success: false,
+          code: 'PROVIDER_DISABLED',
+          message: 'Google login is currently disabled by administrator.',
+          data: { fallbackUrl: providerFallbackUrl },
+        });
+      }
+
+      let verified;
+      if (code) {
+        verified = await exchangeGoogleCode(code, redirectUri, cfg);
+      } else if (idToken) {
+        verified = await verifyGoogleToken(idToken, cfg.clientId);
+      } else if (rawAccessToken) {
+        verified = await verifyGoogleAccessToken(rawAccessToken, cfg);
+      } else {
+        return badRequest(res, 'Google authentication token or authorization code is required.');
+      }
+
+      if (!verified?.email) return badRequest(res, 'Could not retrieve email from Google account.');
+      if (verified.email_verified === false) return badRequest(res, 'Google account email is not verified.');
+      email = verified.email;
+      name = verified.name || verified.email.split('@')[0];
+      avatar = verified.picture || avatar;
+      socialUid = verified.uid;
+    } else if (provider === 'facebook') {
+      const cfg = await oauthSettings.getInternalProviderConfig('facebook');
+      providerFallbackUrl = cfg.fallbackUrl || '';
+      if (!cfg.isEnabled) {
+        return res.status(403).json({
+          success: false,
+          code: 'PROVIDER_DISABLED',
+          message: 'Facebook login is currently disabled by administrator.',
+          data: { fallbackUrl: providerFallbackUrl },
+        });
+      }
+
+      const verified = await verifyFacebookCredentials(
+        { code, accessToken: rawAccessToken, idToken, redirectUri },
+        cfg
+      );
+      email = verified.email;
+      name = verified.name;
+      avatar = verified.avatar || avatar;
+      socialUid = verified.uid;
+    } else if (provider === 'linkedin') {
+      let liToken = rawAccessToken;
+      if (code || liToken) {
+        if (!liToken) liToken = await exchangeLinkedInCode(code);
+        const li = await fetchLinkedInProfile(liToken);
+        if (!li?.email || !li?.name) return badRequest(res, 'LinkedIn se email/name nahi mila');
+        email = li.email;
+        name = li.name;
+        avatar = avatar || li.avatar;
+        socialUid = uid || li.id || `li_${Date.now()}`;
+      } else {
+        email = bodyEmail;
+        name = bodyName;
+        socialUid = uid;
+      }
+    } else {
+      return badRequest(res, 'Unsupported social login provider.');
+    }
+
+    if (!email || !name || !socialUid) {
+      return badRequest(res, 'Verified name, email, and user identifier are required.');
+    }
 
     const emailClean = email.toLowerCase().trim();
     const exists = await query('SELECT * FROM users WHERE email = $1 AND is_active = TRUE', [emailClean]);
@@ -444,15 +793,35 @@ const socialLogin = async (req, res) => {
 
     if (exists.rows.length > 0) {
       user = exists.rows[0];
-      try { if (avatar) { await query('UPDATE users SET avatar=$1, updated_at=NOW() WHERE id=$2', [avatar, user.id]); } } catch { }
+      try {
+        if (provider === 'google') {
+          await query(
+            'UPDATE users SET avatar = COALESCE($1, avatar), google_id = COALESCE(google_id, $2), updated_at = NOW() WHERE id = $3',
+            [avatar, socialUid, user.id]
+          );
+        } else if (provider === 'facebook') {
+          await query(
+            'UPDATE users SET avatar = COALESCE($1, avatar), facebook_id = COALESCE(facebook_id, $2), updated_at = NOW() WHERE id = $3',
+            [avatar, socialUid, user.id]
+          );
+        } else if (avatar) {
+          await query('UPDATE users SET avatar = $1, updated_at = NOW() WHERE id = $2', [avatar, user.id]);
+        }
+      } catch {
+        // Non-fatal profile sync warning
+      }
     } else {
       const autoPassword = `Yk@${(socialUid || '').slice(0, 8)}#9${Date.now().toString(36)}`;
       const passwordHash = await bcrypt.hash(autoPassword, BCRYPT_ROUNDS);
+      const googleIdVal = provider === 'google' ? socialUid : null;
+      const facebookIdVal = provider === 'facebook' ? socialUid : null;
+
       try {
         const result = await query(
-          `INSERT INTO users (name, email, phone, password_hash, avatar, provider, is_verified, is_temporary_data, is_profile_completed)
-           VALUES ($1,$2,$3,$4,$5,$6,TRUE,FALSE,TRUE) RETURNING id, name, email, phone, role, avatar, is_temporary_data, is_profile_completed`,
-          [name.trim(), emailClean, null, passwordHash, avatar || null, provider]
+          `INSERT INTO users (name, email, phone, password_hash, avatar, provider, google_id, facebook_id, is_verified, is_temporary_data, is_profile_completed)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,FALSE,TRUE)
+           RETURNING id, name, email, phone, role, avatar, provider, google_id, facebook_id, is_temporary_data, is_profile_completed`,
+          [name.trim(), emailClean, null, passwordHash, avatar || null, provider.toUpperCase(), googleIdVal, facebookIdVal]
         );
         user = result.rows[0];
       } catch {
@@ -462,20 +831,41 @@ const socialLogin = async (req, res) => {
         );
         user = result.rows[0];
       }
+
+      sendEmail({ type: 'welcome', to: emailClean, data: { name: user.name } })
+        .catch((mailErr) => console.error('Welcome email error:', mailErr.message));
     }
 
-    const newAccessToken  = generateAccessToken(user);
+    const newAccessToken = generateAccessToken(user);
     const newRefreshToken = generateRefreshToken(user);
     await saveRefreshToken(user.id, newRefreshToken);
 
-    return success(res, {
-      user: userShape(user, { avatar: user.avatar || avatar || null }),
-      accessToken: newAccessToken, refreshToken: newRefreshToken,
-    }, exists.rows.length > 0 ? 'Login successful' : 'Account ban gaya');
-
+    return success(
+      res,
+      {
+        user: userShape(user, { avatar: user.avatar || avatar || null }),
+        accessToken: newAccessToken,
+        refreshToken: newRefreshToken,
+      },
+      exists.rows.length > 0 ? 'Login successful' : 'Account created successfully'
+    );
   } catch (err) {
-    console.error('Social login error:', err.message);
-    return error(res, 'Social login failed');
+    const status = err.status || 500;
+    console.error(`Social login error (${req.params.provider}):`, err.message);
+    if (status < 500) {
+      return res.status(status).json({
+        success: false,
+        code: err.code || 'SOCIAL_AUTH_FAILED',
+        message: err.message,
+        data: { fallbackUrl: providerFallbackUrl },
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      code: 'SOCIAL_AUTH_ERROR',
+      message: 'Social authentication failed. Please try again.',
+      data: { fallbackUrl: providerFallbackUrl },
+    });
   }
 };
 
@@ -583,6 +973,6 @@ module.exports = {
   login, refresh, logout, logoutAll,
   me, updateMe, changePassword,
   sendOtp, verifyOtpHandler, resetPassword,
-  socialLogin,
+  getSocialConfig, oauthRedirectCallback, socialLogin,
   checkoutSendOtp, checkoutVerifyOtp,
 };

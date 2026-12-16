@@ -21,6 +21,7 @@ const {
   saveRefreshToken,
 } = require('../utils/jwt');
 const { sendEmail } = require('../utils/email.service');
+const oauthSettings = require('../services/oauthSettings.service');
 const { success, badRequest, error } = require('../utils/response');
 
 const googleLogin = async (req, res) => {
@@ -28,13 +29,28 @@ const googleLogin = async (req, res) => {
     const { idToken } = req.body;
     if (!idToken) return badRequest(res, 'Google idToken required');
 
+    const googleCfg = await oauthSettings.getInternalProviderConfig('google');
+    if (!googleCfg.isEnabled) {
+      return res.status(403).json({
+        success: false,
+        code: 'PROVIDER_DISABLED',
+        message: 'Google login is currently disabled by administrator.',
+        data: { fallbackUrl: googleCfg.fallbackUrl || '' },
+      });
+    }
+
     // ── Step 1: Verify Google / Firebase token ─────────────────────────────
     let tokenData;
     try {
-      tokenData = await verifyGoogleToken(idToken);
+      tokenData = await verifyGoogleToken(idToken, googleCfg.clientId);
     } catch (verifyErr) {
       console.error('Google token verify failed:', verifyErr.message);
-      return badRequest(res, 'Invalid Google token');
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_GOOGLE_TOKEN',
+        message: verifyErr.message || 'Invalid or expired Google token',
+        data: { fallbackUrl: googleCfg.fallbackUrl || '' },
+      });
     }
 
     const { uid: googleId, email, name: rawName, picture: avatar, email_verified } = tokenData;

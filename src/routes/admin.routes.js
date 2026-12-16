@@ -12,7 +12,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
-const { adminProtect, superAdminOnly } = require('../middleware/admin.auth.middleware');
+const { adminProtect, superAdminOnly, adminOrSuperAdmin } = require('../middleware/admin.auth.middleware');
 
 // Controllers
 const dashCtrl      = require('../controllers/admin.dashboard.controller');
@@ -30,6 +30,8 @@ const credentialsRoutes = require('./admin.credentials.routes');
 const paymentGatewaysCtrl = require('../controllers/admin.payment-gateways.controller');
 const teachersCtrl  = require('../controllers/admin.teachers.controller');
 const instagramCtrl = require('../controllers/instagram.controller');
+const googleMapsKeyCtrl = require('../controllers/googleMapsKey.controller');
+const adminOAuthCtrl = require('../controllers/admin.oauth.controller');
 
 const communicationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -161,5 +163,16 @@ router.post('/instagram-reels',          instagramCtrl.createReel);
 router.put('/instagram-reels/:id',       instagramCtrl.updateReel);
 router.delete('/instagram-reels/:id',    instagramCtrl.deleteReel);
 router.patch('/instagram-reels/:id/toggle', instagramCtrl.toggleReelActive);
+
+// ── Google Maps API Keys ───────────────────────────────
+router.get('/google-maps-keys',              googleMapsKeyCtrl.listKeys);
+router.post('/google-maps-keys',             googleMapsKeyCtrl.addKey);
+router.put('/google-maps-keys/:id',          googleMapsKeyCtrl.updateKey);
+router.patch('/google-maps-keys/:id/activate', googleMapsKeyCtrl.activateKey);
+router.delete('/google-maps-keys/:id',       googleMapsKeyCtrl.deleteKey);
+
+// ── Social OAuth Provider Settings (Google & Facebook) ────
+router.get('/oauth-providers',               adminOrSuperAdmin, adminOAuthCtrl.getOAuthProviders);
+router.put('/oauth-providers/:provider',     adminOrSuperAdmin, adminOAuthCtrl.updateOAuthProvider);
 
 module.exports = router;

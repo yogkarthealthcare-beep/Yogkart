@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 const { query } = require('../config/database');
+const { resolveRedirectSlug } = require('../config/slugRedirects');
 const { SITE_URL } = require('../services/productSeo.service');
 
 const DEFAULT_IMAGE = `${SITE_URL}/assets/images/categories/category-placeholder.jpg`;
@@ -275,6 +276,10 @@ const getSocialPreview = async (req, res) => {
     );
 
     if (!result.rows.length) {
+      const redirectedSlug = resolveRedirectSlug(slug);
+      if (redirectedSlug) {
+        return res.redirect(301, `${SITE_URL}/products/${redirectedSlug}`);
+      }
       return res.status(404).type('html').send(`<!doctype html>
         <html><head><meta name="robots" content="noindex"></head>
         <body><p>Product not found.</p><a href="${escapeHtml(`${SITE_URL}/products`)}">Browse products on Yogkart</a></body></html>`);
@@ -287,8 +292,8 @@ const getSocialPreview = async (req, res) => {
     const queryString = queryParams.toString() ? `?${queryParams.toString()}` : '';
     // Target product page URL with UTMs intact for human shoppers
     const productUrl = `${SITE_URL}/products/${product.slug}${queryString}`;
-    // Canonical link for social crawlers (points to this share route)
-    const shareCanonicalUrl = `${SITE_URL}/p/${product.slug}`;
+    // Primary canonical points to the Angular storefront route (not /p/:slug)
+    const canonicalProductUrl = `${SITE_URL}/products/${product.slug}`;
 
     // 1200x630 High-Resolution Share Banner URL & raw product image fallback
     const shareImageUrl = `https://api.yogkart.com/share/images/${product.slug}.jpg`;
@@ -317,10 +322,10 @@ const getSocialPreview = async (req, res) => {
         name: compact(product.brand) || 'Yogkart'
       },
       sku: String(product.id),
-      url: shareCanonicalUrl,
+      url: canonicalProductUrl,
       offers: {
         '@type': 'Offer',
-        url: shareCanonicalUrl,
+        url: canonicalProductUrl,
         priceCurrency: 'INR',
         price: price.toFixed(2),
         availability: Number(product.stock || 0) > 0
@@ -339,7 +344,7 @@ const getSocialPreview = async (req, res) => {
     res.removeHeader('Content-Security-Policy');
     res.set({
       'Cache-Control': 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
-      'X-Robots-Tag': 'all',
+      'X-Robots-Tag': 'noindex, follow',
       'Access-Control-Allow-Origin': '*'
     });
 
@@ -350,14 +355,14 @@ const getSocialPreview = async (req, res) => {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(`${ogTitle} | Yogkart`)}</title>
   <meta name="description" content="${escapeHtml(ogDescription)}">
-  <link rel="canonical" href="${escapeHtml(shareCanonicalUrl)}">
+  <link rel="canonical" href="${escapeHtml(canonicalProductUrl)}">
 
   <!-- Open Graph / WhatsApp / Facebook / Telegram -->
   <meta property="og:site_name" content="Yogkart">
   <meta property="og:type" content="product">
   <meta property="og:title" content="${escapeHtml(ogTitle)}">
   <meta property="og:description" content="${escapeHtml(ogDescription)}">
-  <meta property="og:url" content="${escapeHtml(shareCanonicalUrl)}">
+  <meta property="og:url" content="${escapeHtml(canonicalProductUrl)}">
   <meta property="og:image" content="${escapeHtml(shareImageUrl)}">
   <meta property="og:image:secure_url" content="${escapeHtml(shareImageUrl)}">
   <meta property="og:image:alt" content="${escapeHtml(product.name)}">
