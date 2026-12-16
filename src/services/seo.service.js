@@ -258,7 +258,7 @@ const generateSchemaOrgData = (type, data = {}) => {
 const generateLlmsTxt = async () => {
   try {
     const { rows: products } = await db.query(
-      `SELECT p.name, p.slug, p.price, p.short_description, p.meta_description, c.name AS category_name
+      `SELECT p.name, p.slug, p.price, p.description, p.short_description, p.meta_description, c.name AS category_name
        FROM products p
        LEFT JOIN categories c ON p.category_id = c.id
        WHERE p.is_active = TRUE
@@ -297,14 +297,19 @@ const generateLlmsTxt = async () => {
 
     text += `## Active Product Catalog (INR)\n`;
     products.forEach((p) => {
-      const summary = String(p.short_description || p.meta_description || '')
+      const cleanRaw = String(p.short_description || p.meta_description || '')
         .replace(/<[^>]+>/g, ' ')
+        .replace(/\bby\s+(Hot|Top|Trending|New|Sale|Bestseller|Featured)\b/gi, 'by YogKart')
         .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 140);
+        .trim();
+      const isBoilerplate = /is a quality (health\s*&\s*wellness|personal care|herbal)\s+product\b/i.test(cleanRaw);
+      const summary = (!cleanRaw || isBoilerplate) && p.description
+        ? String(p.description).replace(/<[^>]+>/g, ' ').replace(/[#*_`>-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+        : cleanRaw.slice(0, 160);
+      const shortName = String(p.name || '').split('|')[0].trim().slice(0, 75) || p.name;
       const priceText = p.price != null ? `Rs. ${Number(p.price).toFixed(0)}` : '';
       const catText = p.category_name ? ` [${p.category_name}]` : '';
-      text += `- [${p.name}](${SITE_URL}/products/${p.slug})${catText}${priceText ? ` — ${priceText}` : ''}${summary ? `: ${summary}` : ''}\n`;
+      text += `- [${shortName}](${SITE_URL}/products/${p.slug}) (Brand: YogKart)${catText}${priceText ? ` — ${priceText}` : ''}${summary ? `: ${summary}` : ''}\n`;
     });
 
     if (blogs.length > 0) {
