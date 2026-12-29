@@ -65,7 +65,7 @@ const sitemapIndex = async (_req, res) => {
     } catch (_) {}
 
     const corePages = [
-      { path: '', priority: '1.0', changefreq: 'daily' },
+      { path: '/', priority: '1.0', changefreq: 'daily' },
       { path: '/products', priority: '0.9', changefreq: 'daily' },
       { path: '/category/neem-wood-combs', priority: '0.9', changefreq: 'weekly' },
       { path: '/category/bamboo-toothbrushes', priority: '0.9', changefreq: 'weekly' },
@@ -292,13 +292,15 @@ Disallow: /profile/
 Disallow: /orders/
 Disallow: /cart/
 Disallow: /checkout/
+Disallow: /wishlist/
+Disallow: /wallet/
 Disallow: /api/
 
 ${crawlerRules}Sitemap: ${SITE_URL}/sitemap-index.xml
 `);
   } catch (err) {
     console.error('robots error:', err);
-    res.type('text/plain; charset=utf-8').send(`User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /auth/\nDisallow: /profile/\nDisallow: /orders/\nDisallow: /cart/\nDisallow: /checkout/\nDisallow: /api/\nSitemap: ${SITE_URL}/sitemap-index.xml\n`);
+    res.type('text/plain; charset=utf-8').send(`User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /auth/\nDisallow: /profile/\nDisallow: /orders/\nDisallow: /cart/\nDisallow: /checkout/\nDisallow: /wishlist/\nDisallow: /wallet/\nDisallow: /api/\nSitemap: ${SITE_URL}/sitemap-index.xml\n`);
   }
 };
 
